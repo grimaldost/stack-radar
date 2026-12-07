@@ -14,6 +14,12 @@ the field report or the gate's exit code sees.
 
 ### Changed
 
+- The gate no longer prints the `repository lookup failed` NOTE for an entry at `ring = "discard"`
+  when the lookup failed upstream (an HTTP status or `error`): nothing acts on a discarded
+  entry's upstream, and the line repeated on every run. An `invalid-slug` status, a defect in the
+  entry's own `repo` field, still prints its NOTE, and `radar snapshot` still looks the
+  repository up, so the snapshot file keeps its shape. Not consumer-affecting: the gate's exit
+  code and its FAIL and WARN counts do not move.
 - `SECURITY.md` names 0.5.x as the supported line. It had stayed at 0.3.x through the 0.4.0,
   0.4.1 and 0.5.0 releases.
 - The 0.5.0 entry left out the operational cost of a minor release: `radar init` writes

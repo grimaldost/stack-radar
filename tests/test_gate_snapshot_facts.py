@@ -114,6 +114,36 @@ class TestTheRepositoryStatusIsReported:
         assert "[NOTE] widget: repository lookup failed (404: gone)" in p.stdout, p.stdout
         assert "0 WARN" in p.stdout
 
+    def test_a_404_at_discard_prints_no_lookup_note(self, radar):
+        radar.tool("widget", widget("discard"))
+        radar.snapshot("2026-09-19", {"widget": {"repo_status": 404, "repo_error": "gone"}})
+        p = radar.gate()
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert "repository lookup failed" not in p.stdout, p.stdout
+        assert "0 FAIL" in p.stdout
+        assert "0 WARN" in p.stdout
+
+    def test_an_error_at_discard_prints_no_lookup_note(self, radar):
+        radar.tool("widget", widget("discard"))
+        radar.snapshot("2026-09-19", {"widget": {"repo_status": "error", "repo_error": "x"}})
+        p = radar.gate()
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert "repository lookup failed" not in p.stdout, p.stdout
+        assert "0 FAIL" in p.stdout
+        assert "0 WARN" in p.stdout
+
+    def test_an_invalid_slug_at_discard_still_prints_its_note(self, radar):
+        radar.tool("widget", widget("discard"))
+        radar.snapshot(
+            "2026-09-19",
+            {"widget": {"repo_status": "invalid-slug", "repo_error": "not owner/name"}},
+        )
+        p = radar.gate()
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert (
+            "[NOTE] widget: repository lookup failed (invalid-slug: not owner/name)" in p.stdout
+        ), p.stdout
+
     def test_any_other_failure_is_a_note(self, radar):
         radar.tool("widget", widget("adopt"))
         radar.snapshot("2026-09-19", {"widget": {"repo_status": "error", "repo_error": "x"}})

@@ -1475,6 +1475,14 @@ def main() -> None:
                     f"{t['ring']}" + (f" - {reason}" if reason else "") + carried
                 )
                 warns += 1
+            elif t.get("ring") == "discard" and str(status) != "invalid-slug":
+                # Nothing acts on a discarded entry's upstream, so a lookup that failed there
+                # (an HTTP status or "error") is a fact nothing judges, and the NOTE would
+                # print on every gate run. The lookup itself stays in `radar snapshot`, so
+                # the snapshot file keeps its shape. An "invalid-slug" status is different:
+                # it is a defect in the catalogue's own repo field, not an upstream fact, so
+                # it keeps its NOTE.
+                pass
             else:
                 print(
                     f"[NOTE] {name}: repository lookup failed ({status}"
