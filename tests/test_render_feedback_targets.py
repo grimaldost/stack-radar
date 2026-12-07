@@ -14,11 +14,13 @@ opening a nested table.
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
 import pytest
-from engine_run import Catalogue, entry
+from engine_run import Catalogue, entry, hermetic_env
 
 
 def feedback_tool(cat: Catalogue, name: str, file: str | None = None) -> None:
@@ -263,3 +265,34 @@ def test_outside_the_data_root_only_the_targets_file_name_is_written(tmp_path: P
     assert "is not named feedback-targets.toml - refused" in done.stdout, done.stdout
     assert not dest.exists(), "a file of another name was created under claude_home"
     assert done.returncode == 1
+
+
+def _real_process(cat: Catalogue, *args: str) -> subprocess.CompletedProcess[bytes]:
+    """The verb as a real process, output kept as bytes: the in-process runner reads text
+    and would translate the line ends away."""
+    argv = [sys.executable, "-m", "stack_radar.cli", "render-feedback-targets", *args]
+    return subprocess.run(  # noqa: S603 - fixed argv, no shell
+        argv, cwd=cat.root, env=hermetic_env(cat.home), capture_output=True, timeout=120
+    )
+
+
+def test_stdout_prints_the_bytes_the_file_holds(tmp_path: Path):
+    """`--stdout` prints the artefact byte for byte as the written file holds it, LF line ends.
+
+    The defect was Windows-only: `print()` on a text-mode stdout turned every
+    line feed into a carriage return and a line feed. This test is green on Linux and macOS
+    before and after the fix. The profile prints no findings, because findings still go
+    through `print()` ahead of the artefact.
+    """
+    cat = Catalogue(tmp_path, under_git=False)
+    feedback_tool(cat, "widget")
+    feedback_tool(cat, "gadget")
+    dest = cat.claude_home / "feedback-targets.toml"
+    with_destination(cat, dest)
+    printed = _real_process(cat, "--env", "default", "--stdout")
+    assert printed.returncode == 0, printed.stdout + printed.stderr
+    assert printed.stdout, "nothing was printed"
+    assert b"\r\n" not in printed.stdout, printed.stdout[:400]
+    written = _real_process(cat, "--env", "default")
+    assert written.returncode == 0, written.stdout + written.stderr
+    assert dest.read_bytes() == printed.stdout

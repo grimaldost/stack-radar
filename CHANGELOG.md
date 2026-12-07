@@ -28,6 +28,14 @@ the field report or the gate's exit code sees.
   exiting 2, until its marker has that ceiling raised, for example to `<0.6.0`. Measured on
   2026-11-18 against a catalogue whose marker says `>=0.2.1,<0.5.0`.
 
+### Fixed
+
+- `radar render-feedback-targets --stdout` prints the artefact as UTF-8 with LF line ends, the
+  bytes the written file holds. On Windows `print()` had turned every line feed into a carriage
+  return and a line feed, so the output differed from the file. Findings printed before the
+  artefact still go through `print()`, so stdout equals the file only when the render prints no
+  findings. Not consumer-affecting.
+
 ## [0.5.0] - 2026-11-18
 
 Released as a minor rather than a patch version, because what a reader of the field report sees
