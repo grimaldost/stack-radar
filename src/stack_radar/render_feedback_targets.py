@@ -290,6 +290,25 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _print_artefact(text: str) -> None:
+    """Print the artefact as the bytes the written file holds: UTF-8, LF line ends.
+
+    `print()` on a text-mode stdout turns every line feed into a carriage return and a
+    line feed on Windows, so a caller comparing `--stdout` with the file would see a
+    difference. A stream with no byte layer (a captured buffer) has nothing to translate,
+    so it takes the text as it is.
+    """
+    if not text.endswith("\n"):
+        text += "\n"
+    sys.stdout.flush()
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is None:
+        sys.stdout.write(text)
+        return
+    buffer.write(text.encode("utf-8"))
+    buffer.flush()
+
+
 @reports_profile_errors
 def main() -> None:
     # Parsed before the data root is resolved, so `--help` prints usage without needing
@@ -309,7 +328,7 @@ def main() -> None:
 
     if args.stdout:
         if not fails:
-            print(text, end="" if text.endswith("\n") else "\n")
+            _print_artefact(text)
         sys.exit(1 if fails else 0)
 
     out = (env.get("paths") or {}).get("feedback_targets")
