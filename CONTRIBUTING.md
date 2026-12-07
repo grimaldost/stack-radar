@@ -105,7 +105,9 @@ files, through `uv run --frozen`, so the ruff that runs is the one `uv.lock` pin
 refuses a subject that is not a Conventional Commit, and `no-ai-attribution`, a local
 `grep` over the message file, which refuses the common forms of AI attribution (see
 *Commits*). The first commit after arming fetches `conventional-pre-commit` into
-pre-commit's cache, which needs network access once. Run the lane by hand with
+pre-commit's cache, which needs network access once. Git's own merge subjects ("Merge
+branch", "Merge remote-tracking branch", "Merge tag", ...) pass, so a pushed branch can be
+updated with `git merge origin/main`. Run the lane by hand with
 `uv run --frozen python -m pre_commit run --all-files`, and skip it for one commit with
 `git commit --no-verify` when you mean to. CI runs the checks list regardless; neither
 commit-message hook has a CI counterpart.
