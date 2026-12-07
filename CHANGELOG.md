@@ -12,6 +12,12 @@ the field report or the gate's exit code sees.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-06
+
+Released as a patch and not a minor, because no reader of the entry schema or of the field report
+sees a change, and the gate's exit code does not move: the fixes below remove a repeated NOTE,
+make one output byte-exact on Windows and move a development hook pin, and the rest is documentation.
+
 ### Changed
 
 - The gate no longer prints the `repository lookup failed` NOTE for an entry at `ring = "discard"`
