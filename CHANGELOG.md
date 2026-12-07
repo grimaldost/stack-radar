@@ -30,6 +30,15 @@ the field report or the gate's exit code sees.
 
 ### Fixed
 
+- The commit lane `radar init` writes pins `conventional-pre-commit` at v4.5.0 instead of
+  v4.0.0. v4.0.0 exempts only subjects starting with `Merge branch `, so the subject
+  `git merge origin/main` writes (`Merge remote-tracking branch ...`) and `Merge tag ...` were
+  refused; v4.5.0 accepts any subject that starts with `Merge`. The engine's own lane moves
+  with it. A catalogue created before this release keeps the old pin until it moves its own:
+  replace its one `rev:` line with
+  `rev: 33b50eb042bee26eac0ee96ad84aa9c1b4dccdd8  # frozen: v4.5.0`, or run
+  `uv run --frozen python -m pre_commit autoupdate --freeze`, which moves to the newest tag
+  rather than the reviewed one. Not consumer-affecting.
 - `radar render-feedback-targets --stdout` prints the artefact as UTF-8 with LF line ends, the
   bytes the written file holds. On Windows `print()` had turned every line feed into a carriage
   return and a line feed, so the output differed from the file. Findings printed before the

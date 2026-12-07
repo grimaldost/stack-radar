@@ -459,7 +459,16 @@ class TestThirdPartyCodeIsPinnedToACommit:
         assert found, config
         rev, rest = found.group(1), found.group(2)
         assert re.fullmatch(r"[0-9a-f]{40}", rev), f"rev {rev!r} is not a commit id"
-        assert "# frozen: v4.0.0" in rest, rest
+        # The template follows the engine's own lane: one pin, reviewed once, so a catalogue
+        # created afterwards does not start behind it. The lane's rev line is the reference,
+        # not a literal tag that every bump of the hook would have to repeat here.
+        ours = re.search(
+            r"repo: https://github.com/compilerla/conventional-pre-commit\s*\n\s*rev: (\S+)(.*)",
+            (REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8"),
+        )
+        assert ours, "the engine's own lane has no conventional-pre-commit pin"
+        assert (rev, rest.strip()) == (ours.group(1), ours.group(2).strip()), (rev, rest)
+        assert "# frozen: v" in rest, rest
 
     def test_the_actions_match_the_engine_s_own_pins(self, fresh: Path):
         # One set of pins, reviewed once: the engine's own CI is where an action update is
