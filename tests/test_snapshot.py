@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from engine_run import fake_program
+from snapshot_clock import pin_snapshot_day
 
 from stack_radar import snapshot
 
@@ -83,8 +84,6 @@ def test_the_snapshot_file_is_written_with_lf_line_endings(
 ) -> None:
     """snapshots/ is tracked, so CRLF output would show the file as modified on Windows
     even when no figure moved. Checked on the bytes, on every OS."""
-    import datetime
-
     monkeypatch.setattr(snapshot, "begin_command", lambda *_a, **_kw: tmp_path)
     monkeypatch.setattr(snapshot, "snap_dir", lambda root=None: tmp_path)
     monkeypatch.setattr(
@@ -95,10 +94,11 @@ def test_the_snapshot_file_is_written_with_lf_line_endings(
     monkeypatch.setattr(snapshot, "latest_snapshot", lambda root=None: (None, {}))
     monkeypatch.setattr(snapshot, "gh_repo", lambda slug: {"stars": 1, "license": "MIT"})
     monkeypatch.setattr("sys.argv", ["snapshot.py"])
+    day = pin_snapshot_day(monkeypatch)
 
     snapshot.main()
 
-    data = (tmp_path / f"{datetime.date.today().isoformat()}.json").read_bytes()
+    data = (tmp_path / f"{day}.json").read_bytes()
     assert b"\n" in data
     assert b"\r" not in data
 
@@ -109,8 +109,6 @@ def test_a_machine_local_entry_never_reaches_the_tracked_snapshot(
     """snapshots/ is tracked, and a tools.local/ entry exists precisely so that its real
     name and repository stay out of tracked files. Read through the real loader, so the
     test holds whatever filter the loader applies rather than what a stub pretends."""
-    import datetime
-
     from stack_radar import radar_lib
 
     root = tmp_path / "catalogue"
@@ -139,10 +137,11 @@ def test_a_machine_local_entry_never_reaches_the_tracked_snapshot(
     monkeypatch.setattr(snapshot, "latest_snapshot", lambda r=None: (None, {}))
     monkeypatch.setattr(snapshot, "gh_repo", _gh)
     monkeypatch.setattr("sys.argv", ["snapshot.py"])
+    day = pin_snapshot_day(monkeypatch)
 
     snapshot.main()
 
-    written = root / "snapshots" / f"{datetime.date.today().isoformat()}.json"
+    written = root / "snapshots" / f"{day}.json"
     text = written.read_text(encoding="utf-8")
     assert "widget" in text
     assert "secret-tool" not in text
@@ -167,7 +166,6 @@ def _refresh(
     prev_name: str = "2026-08-01.json",
 ) -> dict:
     """One refresh with every network call stubbed; returns the written snapshot."""
-    import datetime
     import json
 
     def _no_gh(slug: str) -> dict:
@@ -183,9 +181,9 @@ def _refresh(
     monkeypatch.setattr(snapshot, "gh_repo", gh or _no_gh)
     monkeypatch.setattr(snapshot, "downloads", downloads or _no_downloads)
     monkeypatch.setattr("sys.argv", ["snapshot.py"])
+    day = pin_snapshot_day(monkeypatch)
     snapshot.main()
-    today = datetime.date.today().isoformat()
-    return json.loads((tmp_path / f"{today}.json").read_text(encoding="utf-8"))
+    return json.loads((tmp_path / f"{day}.json").read_text(encoding="utf-8"))
 
 
 GONE = {"repo_status": 404, "repo_error": "gh: Not Found (HTTP 404)"}
@@ -302,7 +300,6 @@ def test_a_repository_without_a_licence_is_recorded_as_none(tmp_path, monkeypatc
 
 
 def test_one_undecodable_lookup_does_not_abort_the_refresh(tmp_path, monkeypatch):
-    import datetime
     import json
     import subprocess
 
@@ -325,9 +322,9 @@ def test_one_undecodable_lookup_does_not_abort_the_refresh(tmp_path, monkeypatch
     )
     monkeypatch.setattr(snapshot, "latest_snapshot", lambda r=None: (None, {}))
     monkeypatch.setattr("sys.argv", ["snapshot.py"])
+    day = pin_snapshot_day(monkeypatch)
     snapshot.main()
-    today = datetime.date.today().isoformat()
-    out = json.loads((tmp_path / f"{today}.json").read_text(encoding="utf-8"))
+    out = json.loads((tmp_path / f"{day}.json").read_text(encoding="utf-8"))
     assert out["broken"] == {"repo_status": "error", "repo_error": "UnicodeDecodeError"}
     assert out["widget"] == {"stars": 2, "license": "MIT", "repo_slug": "example/widget"}
 
