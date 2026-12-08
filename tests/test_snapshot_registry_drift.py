@@ -15,13 +15,12 @@ nothing to compare it against, and that absence is legal.
 
 from __future__ import annotations
 
-import datetime
 import json
 from pathlib import Path
 
-from stack_radar import snapshot
+from snapshot_clock import pin_snapshot_day
 
-TODAY = datetime.date.today().isoformat()
+from stack_radar import snapshot
 
 
 def _run(tmp_path: Path, monkeypatch, *, tools: list[dict], prev: dict) -> dict:
@@ -35,10 +34,11 @@ def _run(tmp_path: Path, monkeypatch, *, tools: list[dict], prev: dict) -> dict:
     monkeypatch.setattr(snapshot, "downloads", lambda reg: (None, reg))
     monkeypatch.setattr(snapshot, "gh_repo", lambda slug: {})
     monkeypatch.setattr("sys.argv", ["snapshot.py"])
+    day = pin_snapshot_day(monkeypatch)
 
     snapshot.main()
 
-    return json.loads((tmp_path / f"{TODAY}.json").read_text(encoding="utf-8"))
+    return json.loads((tmp_path / f"{day}.json").read_text(encoding="utf-8"))
 
 
 def test_a_removed_registry_drops_the_old_figure_instead_of_carrying_it(tmp_path, monkeypatch):
