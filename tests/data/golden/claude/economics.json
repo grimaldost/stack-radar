@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "window": {
+    "since": "2026-08-01",
+    "until": "2026-08-31"
+  },
+  "environment": "default",
+  "transcripts_read": 4,
+  "malformed_lines": 1,
+  "undated_records": 1,
+  "totals": {
+    "transcripts": 3,
+    "turns": 5,
+    "input_tokens": 165,
+    "cache_creation_input_tokens": 180,
+    "cache_read_input_tokens": 100,
+    "uncached_input_tokens": 345,
+    "output_tokens": 77,
+    "thinking_tokens": 3
+  },
+  "by_side": {
+    "main": {
+      "transcripts": 2,
+      "turns": 4,
+      "input_tokens": 145,
+      "cache_creation_input_tokens": 180,
+      "cache_read_input_tokens": 100,
+      "uncached_input_tokens": 325,
+      "output_tokens": 72,
+      "thinking_tokens": 3
+    },
+    "sidechain": {
+      "transcripts": 1,
+      "turns": 1,
+      "input_tokens": 20,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "uncached_input_tokens": 20,
+      "output_tokens": 5,
+      "thinking_tokens": 0
+    }
+  },
+  "by_model": {
+    "model-a": {
+      "turns": 3,
+      "output_tokens": 62,
+      "uncached_input_tokens": 170,
+      "cache_read_input_tokens": 100
+    },
+    "model-b": {
+      "turns": 2,
+      "output_tokens": 15,
+      "uncached_input_tokens": 175,
+      "cache_read_input_tokens": 0
+    }
+  },
+  "missing_fields": {
+    "input_tokens": 0,
+    "cache_creation_input_tokens": 3,
+    "cache_read_input_tokens": 3,
+    "output_tokens": 0,
+    "thinking_tokens": 4,
+    "ttl_breakdown": 4
+  },
+  "ttl": {
+    "ephemeral_5m_tokens": 40,
+    "ephemeral_1h_tokens": 0,
+    "unattributed_tokens": 140,
+    "unattributed_turns": 1,
+    "turns_with_creation": 2
+  },
+  "recreation": {
+    "events": 1,
+    "eligible_turns": 2,
+    "tokens": 140,
+    "share_of_uncached_input": 0.4058,
+    "gap_seconds_median": 1140.0,
+    "gap_seconds_max": 1140.0,
+    "gap_over_300s": 1
+  },
+  "distribution": {
+    "transcripts": 3,
+    "T": {
+      "n": 3,
+      "median": 1.0,
+      "mean": 1.7,
+      "total": 5
+    },
+    "C0": {
+      "n": 3,
+      "median": 30.0,
+      "mean": 50.0
+    },
+    "Cf": {
+      "n": 3,
+      "median": 30.0,
+      "mean": 65.0
+    },
+    "g": {
+      "n": 1,
+      "median": 22.5,
+      "mean": 22.5
+    }
+  },
+  "per_transcript": [
+    {
+      "session_id": "s1",
+      "agent": null,
+      "sidechain": false,
+      "T": 3,
+      "C0": 100,
+      "Cf": 145,
+      "g": 22.5,
+      "recreation_events": 1
+    },
+    {
+      "session_id": "s1",
+      "agent": "agent-a",
+      "sidechain": true,
+      "T": 1,
+      "C0": 20,
+      "Cf": 20,
+      "g": null,
+      "recreation_events": 0
+    },
+    {
+      "session_id": "s2",
+      "agent": null,
+      "sidechain": false,
+      "T": 1,
+      "C0": 30,
+      "Cf": 30,
+      "g": null,
+      "recreation_events": 0
+    }
+  ]
+}

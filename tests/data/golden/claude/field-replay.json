@@ -1,0 +1,114 @@
+{
+  "generated_by": "radar field",
+  "generated_at": "2000-01-01T00:00:00+00:00",
+  "descriptive_only": "DESCRIPTIVE ONLY - no control arm, no counterfactual, no randomisation. These counts say whether an opportunity to use the tool ever arose and whether it was taken. They do NOT say the tool helped, and no number here may be quoted as an effect size.",
+  "tool": "widget",
+  "ring": "adopt",
+  "environment": "default",
+  "claude_home": "<tmp>/home",
+  "match": [],
+  "match_skill": [],
+  "match_command": [
+    "widget-cli",
+    "widget_cli"
+  ],
+  "opportunity_match": [],
+  "opportunity_match_skill": [],
+  "opportunity_match_command": [],
+  "also_runs_in": [],
+  "match_override": false,
+  "window": {
+    "since": "2026-08-01",
+    "until": "2026-08-31",
+    "days": 31
+  },
+  "scan": {
+    "transcripts_on_disk": 2,
+    "in_time_window": 2,
+    "prescan_hits": 2,
+    "parsed": 2,
+    "malformed_lines": 0,
+    "wall_clock_s": 0.0,
+    "oldest_record_by_head_scan": "2026-08-01"
+  },
+  "metrics": {
+    "sessions_in_window": 2,
+    "transcripts_excluded_by_timestamp": 0,
+    "sessions_dated_by_mtime": 0,
+    "replayed_dropped": 1,
+    "sessions_with_use": 2,
+    "sessions_with_use_outside_census": 0,
+    "invocations": 2,
+    "invocations_per_used_session": 1.0,
+    "resolved": 2,
+    "unresolved": 0,
+    "errors": 0,
+    "error_rate": 0.0,
+    "latency_median_ms": 2000.0,
+    "latency_p90_ms": 3000.0,
+    "days_with_use": 2,
+    "main_invocations": 2,
+    "subagent_invocations": 0,
+    "first_seen": "2026-08-05T10:00:00+00:00",
+    "last_seen": "2026-08-06T10:00:00+00:00",
+    "opportunity_sessions": null,
+    "sessions_with_use_among_opportunity": null,
+    "taken_ratio": null,
+    "opportunity_invocations": null,
+    "opportunity_tools": [],
+    "per_tool": [
+      {
+        "tool": "cmd:widget-cli",
+        "invocations": 2,
+        "sessions": 2,
+        "errors": 0,
+        "median_ms": 2000.0,
+        "p90_ms": 3000.0
+      }
+    ],
+    "slugs": [
+      {
+        "slug": "C--Users-x-Documents-p",
+        "invocations": 2
+      }
+    ],
+    "exposure": {
+      "declared": null,
+      "used": [
+        "cmd:widget-cli"
+      ],
+      "unused": [],
+      "undeclared_used": []
+    }
+  },
+  "reconcile": null,
+  "pilot_exit": null,
+  "pilot_exit_evaluated": false,
+  "was_pilot": false,
+  "checks": [],
+  "findings": [],
+  "invocations_recorded": 2,
+  "invocations_truncated": false,
+  "invocations": [
+    {
+      "tool": "cmd:widget-cli",
+      "at": "2026-08-05T10:00:00+00:00",
+      "session": "a-original",
+      "slug": "C--Users-x-Documents-p",
+      "subagent": false,
+      "latency_ms": 1000.0,
+      "is_error": false,
+      "resolved": true
+    },
+    {
+      "tool": "cmd:widget-cli",
+      "at": "2026-08-06T10:00:00+00:00",
+      "session": "b-resumed",
+      "slug": "C--Users-x-Documents-p",
+      "subagent": false,
+      "latency_ms": 3000.0,
+      "is_error": false,
+      "resolved": true
+    }
+  ]
+}
