@@ -976,6 +976,8 @@ def test_the_report_is_written_apart_and_the_claude_one_is_left_alone(radar, sto
 
 
 def test_the_markdown_speaks_of_the_store(radar, store):
+    # A home that does not hold the store, whose path is then written whole.
+    radar.user_home = radar.root / "account"
     session(store, "ses_a", tool("read"))
     report(radar)
     md = written(radar)["md"]
