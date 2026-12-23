@@ -258,6 +258,19 @@ def tool(
     }
 
 
+def inner(name: str, status: str = "completed", **input: Any) -> dict[str, Any]:
+    """One call that the code of an `execute` call made, as opencode lists it: without an id,
+    a time or a result, and without `input` when there were no arguments."""
+    return {"tool": name, "status": status, **({"input": input} if input else {})}
+
+
+def execute(*calls: Any, status: str = "completed", failed: bool = False, **item: Any) -> Any:
+    """An `execute` call that ended, with the list of the calls its code made. Code that threw
+    is `completed` too, and says so in its metadata."""
+    metadata = {"toolCalls": list(calls), **({"error": True} if failed else {}), "truncated": False}
+    return tool("execute", status, metadata=metadata, **item)
+
+
 class OpencodeStore:
     """Writes a store row by row. Every row is committed as it is written."""
 

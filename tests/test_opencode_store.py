@@ -30,6 +30,8 @@ from opencode_fixture import (
     PLANTED,
     T0,
     OpencodeStore,
+    execute,
+    inner,
     tool,
     usage,
 )
@@ -460,6 +462,90 @@ def test_a_schema_edited_by_hand_is_refused(store, change, said):
     store.plant_credentials()
     rewrite_schema(store, change)
     assert assert_silent(store).endswith(said)
+
+
+def test_a_schema_name_that_is_not_utf8_is_refused(store):
+    """SQLite quotes the name in its message, and Python cannot decode the message."""
+    store.db.execute("CREATE TABLE odd (a)")
+    name = f"CAST(X'FF' || '{PLANTED}' AS TEXT)"
+    rewrite_schema(
+        store,
+        f"UPDATE sqlite_master SET sql = 'CREATE TABLE x(', name = {name}, tbl_name = {name}"
+        " WHERE name = 'odd'",
+    )
+    assert assert_silent(store) == (
+        f"[FAIL] cannot read the opencode store at {store.path}: UnicodeDecodeError"
+    )
+
+
+class Unforeseen(Exception):
+    """An error of a type the module has not heard of."""
+
+
+ERRORS = [
+    UnicodeDecodeError("utf-8", PLANTED.encode(), 0, 1, "invalid start byte"),
+    OverflowError(PLANTED),
+    MemoryError(PLANTED),
+    Unforeseen(PLANTED),
+]
+
+
+def assert_refused_by_type(store: OpencodeStore, error: BaseException) -> None:
+    said = f"[FAIL] cannot read the opencode store at {store.path}: {type(error).__name__}"
+    assert assert_silent(store) == said
+    with pytest.raises(StoreRefused) as caught:
+        open_store(store.path)
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+
+
+@pytest.mark.parametrize("error", ERRORS, ids=lambda e: type(e).__name__)
+@pytest.mark.parametrize("where", ["main.sqlite_master", "main.session_message"])
+def test_any_error_while_the_store_is_read_is_a_refusal(store, spy, error, where):
+    def fail(sql: str) -> None:
+        if where in sql:
+            raise error
+
+    Spy.before = fail
+    assert_refused_by_type(store, error)
+
+
+@pytest.mark.parametrize("error", ERRORS, ids=lambda e: type(e).__name__)
+def test_any_error_while_the_rows_are_decoded_is_a_refusal(store, monkeypatch, error):
+    def fail(*_: object) -> None:
+        raise error
+
+    store.session("ses_a")
+    store.assistant("ses_a", 1, tool("read"))
+    monkeypatch.setattr(opencode_store, "_calls", fail)
+    assert_refused_by_type(store, error)
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit])
+def test_a_person_who_stops_the_reading_stops_it(store, spy, monkeypatch, stop):
+    def fail(*_: object) -> None:
+        raise stop
+
+    Spy.before = fail
+    with pytest.raises(stop):
+        open_store(store.path)
+    Spy.before = None
+    store.session("ses_a")
+    store.assistant("ses_a", 1)
+    monkeypatch.setattr(opencode_store, "_calls", fail)
+    with pytest.raises(stop):
+        open_store(store.path)
+
+
+def test_half_a_character_in_a_row_is_replaced(store):
+    """JSON can spell half of a pair of surrogates, and no file can be written with one."""
+    halves = tool("a\ud83d", input={"command": ["\ude00b", "\U0001f600"]})
+    store.session("ses_a")
+    store.assistant("ses_a", 1, halves, tokens=usage(1, 1), model={**MODEL, "id": "m\ud83d"})
+    snapshot = open_store(store.path)
+    [call] = snapshot.calls["ses_a"]
+    assert (call.name, call.input) == ("a?", {"command": ["?b", "\U0001f600"]})
+    assert snapshot.turns["ses_a"][0]["model"] == "provider-a/m?"
+    assert (snapshot.malformed, snapshot.unknown_shapes) == (0, 0)
 
 
 def test_a_planted_migration_id_is_counted_and_not_shown(store):
@@ -1020,6 +1106,144 @@ def test_text_and_two_calls_in_one_row(store):
     assert snapshot.unknown_shapes == 0
 
 
+def test_the_tools_called_inside_execute_are_calls_of_their_own(store):
+    """Under the name a direct call of the same tool has, at the time of the `execute` call."""
+    store.session("ses_a")
+    calls = [inner("widget.search", query="one"), inner("widget.break_it", "error")]
+    after = tool("widget_search", created=T0 + 9, completed=T0 + 10)
+    store.assistant("ses_a", 1, execute(*calls, created=T0 + 5, completed=T0 + 7), after)
+    snapshot = open_store(store.path)
+    outer, search, broken, direct = snapshot.calls["ses_a"]
+    assert (outer.name, outer.is_error, outer.latency_ms) == ("execute", False, 2.0)
+    assert (search.name, broken.name) == ("widget_search", "widget_break_it")
+    assert search.name == direct.name
+    for call, failed in ((search, False), (broken, True)):
+        assert (call.at, call.latency_ms) == (moment(T0 + 5), None)
+        assert (call.resolved, call.is_error) == (True, failed)
+    assert snapshot.unknown_shapes == 0
+
+
+@pytest.mark.parametrize(
+    ("name", "called"),
+    [
+        ("widget.search", "widget_search"),
+        ("widget_x.search", "widget_x_search"),
+        ("widget.x_search", "widget_x_search"),
+        ("dash-one.do-it", "dash-one_do-it"),
+        ("browsers.open", "browsers_open"),
+        ("search", None),
+        ("fetch", None),
+        ("opencode.models", None),
+        ("browser.tabs.list", None),
+        ("browser.open", None),
+    ],
+)
+def test_which_inner_names_are_a_servers_tool(store, name, called):
+    store.session("ses_a")
+    store.assistant("ses_a", 1, execute(inner(name)))
+    snapshot = open_store(store.path)
+    names = [c.name for c in snapshot.calls["ses_a"]]
+    assert names == ["execute", *([called] if called else [])]
+    assert snapshot.unknown_shapes == 0
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        PLANTED,
+        None,
+        [PLANTED],
+        {},
+        {"tool": 7, "status": "completed"},
+        {"tool": None},
+        {"tool": f"{PLANTED}.two.dots", "status": "completed"},
+        {"tool": f".{PLANTED}", "status": "completed"},
+        {"tool": f"{PLANTED}.", "status": "completed"},
+        {"tool": f"widget.{PLANTED} secret", "status": "completed"},
+        {"tool": f"{PLANTED}:x.search", "status": "completed"},
+        {"tool": f"widget.{PLANTED}\n", "status": "completed"},
+        {"tool": f"widget.{PLANTED}\u00e9", "status": "completed"},
+        {"tool": f"browser.{PLANTED} secret", "status": "completed"},
+        {"tool": f"{PLANTED} secret", "status": "completed"},
+    ],
+)
+def test_an_inner_entry_that_names_no_tool_is_counted_and_not_shown(store, entry):
+    store.session("ses_a")
+    store.assistant("ses_a", 1, execute(entry, inner("widget.search")))
+    snapshot = open_store(store.path)
+    assert [c.name for c in snapshot.calls["ses_a"]] == ["execute", "widget_search"]
+    assert snapshot.unknown_shapes == 1
+    assert PLANTED not in repr(snapshot)
+
+
+def test_an_inner_call_of_an_unknown_status_is_counted_as_one(store):
+    store.session("ses_a")
+    store.assistant("ses_a", 1, execute(inner("widget.search", "running")))
+    snapshot = open_store(store.path)
+    call = snapshot.calls["ses_a"][1]
+    assert (call.resolved, call.is_error, snapshot.unknown_shapes) == (True, False, 1)
+
+
+def test_the_calls_in_opencodes_own_namespaces_are_kept_as_a_count_of_each(store):
+    """A server can have the name of one, and its calls are then among them."""
+    store.session("ses_a")
+    names = ["browser.navigate", "browser.tabs.list", "opencode.models", "search", "w.browser"]
+    store.assistant("ses_a", 1, execute(*(inner(name) for name in names)), tool("shell"))
+    outer, _, shell = open_store(store.path).calls["ses_a"]
+    assert outer.own_namespaces == ("browser", "browser", "opencode")
+    assert shell.own_namespaces == ()
+
+
+def test_what_an_inner_call_was_given_is_not_kept(store):
+    store.session("ses_a")
+    store.assistant("ses_a", 1, execute(inner("widget.search", query=PLANTED)))
+    assert PLANTED not in repr(open_store(store.path))
+
+
+def test_code_that_failed_or_was_stopped_keeps_the_calls_it_had_made(store):
+    store.session("ses_a")
+    store.assistant("ses_a", 1, execute(inner("widget.search"), failed=True))
+    stopped = execute(inner("widget.search"), inner("widget.search", "error"), status="error")
+    store.assistant("ses_a", 2, stopped, finish="error", error=ABORTED)
+    calls = open_store(store.path).calls["ses_a"]
+    assert [c.name for c in calls] == ["execute", "widget_search"] + ["execute"] + [
+        "widget_search"
+    ] * 2
+    # Code that threw is a completed call to opencode, and what threw is not an inner call.
+    assert [c.is_error for c in calls] == [False, False, True, False, True]
+    assert not any(c.unlisted for c in calls)
+
+
+@pytest.mark.parametrize(
+    ("item", "unlisted"),
+    [
+        (tool("execute", "running", completed=None, metadata={}), True),
+        (tool("execute", "streaming", completed=None), True),
+        (tool("execute", "error"), True),
+        (tool("execute", metadata={"toolCalls": {}}), True),
+        (execute(), False),
+        (tool("shell", "running", completed=None), False),
+    ],
+)
+def test_an_execute_call_without_its_list_says_so(store, item, unlisted):
+    assert the_call(store, item).unlisted is unlisted
+
+
+def test_only_an_execute_calls_list_is_read(store):
+    metadata = {"toolCalls": [inner("widget.search")]}
+    assert the_call(store, tool("shell", metadata=metadata)).name == "shell"
+
+
+def test_the_inner_calls_a_fork_copied_are_replayed(store):
+    boundary = json.dumps({"type": "before", "messageID": "msg_gone"})
+    store.session("ses_fork", fork_session_id="ses_gone", fork_boundary=boundary)
+    store.assistant("ses_fork", 5, execute(inner("widget.search")), id="msg_copy_5")
+    store.assistant("ses_fork", 8, execute(inner("widget.break_it")))
+    snapshot = open_store(store.path)
+    assert [c.name for c in snapshot.replayed["ses_fork"]] == ["execute", "widget_search"]
+    assert [c.name for c in snapshot.calls["ses_fork"]] == ["execute", "widget_break_it"]
+
+
 def test_calls_come_in_the_order_of_their_rows(store):
     store.session("ses_a")
     for seq in (30, 4, 100):
@@ -1173,10 +1397,20 @@ def test_a_turn_maps_the_stored_tokens(store):
 
 
 @pytest.mark.parametrize(
-    "error", [ABORTED, {"type": "a-new-type"}, {"type": ["provider."]}, {}, None]
+    "error",
+    [
+        ABORTED,
+        {"type": "provider.content-filter"},
+        {"type": "provider.invalid-request"},
+        {"type": "a-new-type"},
+        {"type": ["provider."]},
+        {},
+        None,
+    ],
 )
-def test_a_step_a_person_stopped_is_a_turn_when_it_has_tokens(store, error):
-    """The provider had finished it, and the session's total holds its tokens."""
+def test_a_step_that_ended_in_an_error_is_a_turn_when_it_has_tokens(store, error):
+    """A person stopped it, or the provider blocked what it had written: its tokens were
+    used, and the session's total holds them."""
     store.session("ses_a", tokens_input=2997, tokens_output=300, tokens_reasoning=30)
     stopped = tool("shell", "error")
     tokens = usage(2997, 300, 30)
@@ -1236,7 +1470,6 @@ def test_rows_that_are_no_turn(store):
         {"model": {"id": "model-a"}},
         {"model": {**MODEL, "id": 7}},
         {"model": "model-a"},
-        {"finish": "error", "error": {"type": "provider.invalid-request"}},
         {"tokens": [1]},
     ],
 )

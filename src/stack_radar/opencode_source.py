@@ -1,0 +1,221 @@
+"""opencode's sessions, as `radar field` asks for them.
+
+`OpencodeSource` answers from one reading of the session store (`opencode_store`), made
+when it is built: every window and every entry of a command is counted at one instant, and
+what a report says of the store holds for all of it.
+
+The store differs from a folder of transcripts in three ways that matter to a report. A
+subagent is a session of its own with a parent, so it is read when its own interval meets
+the window, and its calls are credited to the main session its parents lead to. A fork is
+a session that says what it copied, so a copied call is known as one without comparing
+ids. And no file has a time of its own, so the counts about file times are always zero.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .opencode_store import StoreCall, StoreSession, open_store
+from .sources import Census, SourceInfo, Vocabulary
+
+if TYPE_CHECKING:
+    from .field_report import Plan
+
+READER = "opencode-store/1"
+OPENCODE = Vocabulary(("shell",), ("command",), "skill", ("id",))
+# The tools opencode 2.2.5 has of its own. An MCP tool is `<server>_<tool>` beside them.
+TOOLS = (
+    "edit",
+    "execute",
+    "glob",
+    "grep",
+    "opencode_worktree_remove",
+    "patch",
+    "question",
+    "read",
+    "shell",
+    "skill",
+    "subagent",
+    "todowrite",
+    "webfetch",
+    "websearch",
+    "write",
+)
+
+
+@dataclass(frozen=True)
+class OpencodeCensus:
+    """The sessions of one window, and what a report says of them."""
+
+    sessions: set[str]  # the main sessions whose own interval meets the window
+    scanned: list[StoreSession]  # those, and the subagents' sessions that do
+    oldest_record_by_head_scan: dt.date | None  # of the whole store, and exact
+    store_versions: list[str]
+    sessions_in_progress: int
+    fork_copies_skipped: int  # rows
+    unlisted_calls: int  # `execute` calls in the window without the list of what they called
+    own_namespace_calls: Mapping[str, int]  # what the others called there, by namespace
+    findings: list[str]  # about the whole store
+    transcripts_excluded_by_timestamp: int = 0
+    dated_by_mtime: int = 0
+
+    @property
+    def n_scanned(self) -> int:
+        return len(self.scanned)
+
+
+class OpencodeSource:
+    """The sessions in one opencode database. Raises StoreRefused when it is not read."""
+
+    vocabulary = OPENCODE
+
+    def __init__(self, db: Path) -> None:
+        self.db = db
+        self._store = open_store(db)
+        self._labels = {s.id: s.label for s in self._store.sessions}
+        self._ends = {s.id: self._end(s) for s in self._store.sessions}
+
+    def info(self) -> SourceInfo:
+        """`extra` is what holds whatever the window; the rest of a report's `source` is
+        the census's."""
+        store = self._store
+        return SourceInfo(
+            "opencode",
+            self.db,
+            len(store.sessions),
+            {
+                "reader": READER,
+                "read_at": store.read_at.isoformat(timespec="seconds"),
+                "migrations": store.migrations._asdict(),
+                "unknown_shapes": store.unknown_shapes,
+                "anomalies": store.anomalies,
+            },
+        )
+
+    def _end(self, s: StoreSession) -> dt.datetime:
+        """The last thing a session is known to have done. A call or a turn can come later
+        than the message that holds it began. What a fork copied is not the fork's doing."""
+        calls = [call.at for call in self._store.calls[s.id] if call.at]
+        turns = [turn["ts"] for turn in self._store.turns[s.id]]
+        return max([s.last, *calls, *turns])
+
+    def overlapping(self, since: dt.date, until: dt.date) -> list[StoreSession]:
+        """The sessions, main and subagents', whose own interval meets the window, by start.
+        Every report on a window reads these and no others."""
+        return [
+            s
+            for s in self._store.sessions
+            if s.first.date() <= until and self._ends[s.id].date() >= since
+        ]
+
+    def census(self, since: dt.date, until: dt.date) -> OpencodeCensus:
+        store = self._store
+        scanned = self.overlapping(since, until)
+        in_window = [
+            call
+            for s in scanned
+            for call in store.calls[s.id]
+            if call.at is not None and since <= call.at.date() <= until
+        ]
+        return OpencodeCensus(
+            sessions={s.id for s in scanned if not s.subagent},
+            scanned=scanned,
+            oldest_record_by_head_scan=min(
+                (s.first.date() for s in store.sessions if not s.subagent), default=None
+            ),
+            store_versions=sorted({s.version for s in scanned}),
+            sessions_in_progress=sum(s.in_progress for s in scanned),
+            fork_copies_skipped=sum(store.fork_copies[s.id] for s in scanned),
+            unlisted_calls=sum(call.unlisted for call in in_window),
+            own_namespace_calls=Counter(name for call in in_window for name in call.own_namespaces),
+            findings=self._findings(),
+        )
+
+    def _findings(self) -> list[str]:
+        store = self._store
+        if not store.anomalies:
+            return store.findings
+        what = "anomaly" if store.anomalies == 1 else "anomalies"
+        return [
+            *store.findings,
+            f"[NOTE] the opencode store at {self.db} holds {store.anomalies} {what}: a "
+            "subagent's session whose chain of parents breaks, or a row of a fork that may or "
+            "may not be a copy; its calls may be counted on the wrong side",
+        ]
+
+    def scan(self, plans: list[Plan], census: Census) -> None:
+        if not isinstance(census, OpencodeCensus):
+            raise TypeError("an opencode store is scanned with a census of its own")
+        for s in census.scanned:
+            for call in self._store.calls[s.id]:
+                self._offer(call, s, plans, copied=False)
+            for call in self._store.replayed[s.id]:
+                self._offer(call, s, plans, copied=True)
+        for p in plans:
+            p.census(census)  # which counts every session as past the prescan there is not
+            p.n_parsed = census.n_scanned
+            p.malformed = self._store.malformed_assistant
+
+    def _offer(self, call: StoreCall, s: StoreSession, plans: list[Plan], *, copied: bool) -> None:
+        """Give each plan the call if one of its matchers takes it, as a use and as an
+        opportunity. A copy is no use and no opportunity: its source's session has both."""
+        from .field_report import matched_name
+
+        block = {"input": call.input}
+        found: dict[str, Any] = {
+            "at": call.at.isoformat() if call.at else None,
+            "_ts": call.at,
+            "session": s.root,
+            "slug": self._labels[s.root],
+            "subagent": s.subagent,
+        }
+        result = {
+            "latency_ms": call.latency_ms,
+            "is_error": call.is_error,
+            "resolved": call.resolved,
+        }
+        for p in plans:
+            used = matched_name(block, call.name, p.use, OPENCODE)
+            if used is not None:
+                (p.replayed if copied else p.invocations).append({"tool": used, **found, **result})
+            chance = matched_name(block, call.name, p.opportunity, OPENCODE)
+            if chance is not None and not copied:
+                p.chances.append({"tool": chance, **found})
+
+
+def source_block(
+    info: SourceInfo, census: OpencodeCensus, claude_only_matchers: list[str]
+) -> dict[str, Any]:
+    """What a report says of the store it was made from."""
+    extra = info.extra or {}
+    return {
+        "kind": info.kind,
+        "reader": extra["reader"],
+        "store": info.location.as_posix(),
+        "read_at": extra["read_at"],
+        "store_versions": census.store_versions,
+        "migrations": extra["migrations"],
+        "sessions_in_progress": census.sessions_in_progress,
+        "fork_copies_skipped": census.fork_copies_skipped,
+        "unknown_shapes": extra["unknown_shapes"],
+        "anomalies": extra["anomalies"],
+        "claude_only_matchers": claude_only_matchers,
+    }
+
+
+def exposed_name(name: str, declared: set[str]) -> str:
+    """The declared tool that a reported name is, or the name itself.
+
+    opencode names an MCP tool `<server>_<tool>`, and nothing in the name says where the
+    server's part ends. So the name is held against the declared tools, and is the longest
+    one it ends in.
+    """
+    if name.startswith(("cmd:", "skill:")):
+        return name
+    ends = [d for d in declared if d and (name == d or name.endswith(f"_{d}"))]
+    return max(ends, key=len, default=name)

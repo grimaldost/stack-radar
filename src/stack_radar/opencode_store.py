@@ -20,8 +20,9 @@ each a list of what is allowed:
 Everything is read in one transaction, so all of it is of the same instant.
 
 WHAT MAY BE SAID. A refusal and a finding give counts and names of this module's own, never
-a value read from the store. The one exception is what a new opencode version needs, the
-ids of the migrations not known here, and only those that have the form of one.
+a value read from the store, whatever error a refusal comes from. The one exception is what
+a new opencode version needs, the ids of the migrations not known here, and only those that
+have the form of one.
 
 WHAT IS COUNTED. The decoders below are pure. Where a row cannot be read as one of the
 shapes measured in opencode 2.2.5 it is not guessed at: it is left out and counted, in
@@ -37,7 +38,7 @@ import re
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import Any, NamedTuple, TypeGuard
@@ -280,55 +281,51 @@ def _read(path: Path) -> _Rows:
     """Read a store at one instant and close it, or refuse it.
 
     The only function that touches a connection, which is a local of it. The shape is
-    checked before any session is read, and no error of SQLite's is chained to a refusal.
+    checked before any session is read. `open_store` makes a refusal of any other error.
     """
     schema: list[tuple[Any, ...]] = []
-    try:
-        with closing(
-            sqlite3.connect(f"file:{quote(path.as_posix())}?mode=ro", uri=True, timeout=5)
-        ) as connection:
-            connection.set_authorizer(_authorize)
-            connection.text_factory = _text
+    with closing(
+        sqlite3.connect(f"file:{quote(path.as_posix())}?mode=ro", uri=True, timeout=5)
+    ) as connection:
+        connection.set_authorizer(_authorize)
+        connection.text_factory = _text
 
-            def ask(name: str) -> list[tuple[Any, ...]]:
-                statement = STATEMENTS[name]
-                program = connection.execute(f"EXPLAIN {statement.text}").fetchall()
-                if _strays(statement, program, schema):
-                    what = f"the statement {name!r} opens something other than its table"
-                    raise _another_shape(path, what)
-                return connection.execute(statement.text).fetchall()
+        def ask(name: str) -> list[tuple[Any, ...]]:
+            statement = STATEMENTS[name]
+            program = connection.execute(f"EXPLAIN {statement.text}").fetchall()
+            if _strays(statement, program, schema):
+                what = f"the statement {name!r} opens something other than its table"
+                raise _another_shape(path, what)
+            return connection.execute(statement.text).fetchall()
 
-            ask("read only")
-            ask("begin")
-            schema = ask("schema")
-            read_at = dt.datetime.now(dt.UTC)
-            if missing := _missing(schema):
-                raise _another_shape(path, ", ".join(missing))
-            tables = {name for _, name, *_ in schema}
-            present = [t for t in (*_REQUIRED, *_UNREAD) if t in tables]
-            for table in present:
-                columns = {row[1] for row in ask(f"columns of {table}")}
-                missing += [f"no column {table}.{c}" for c in READABLE[table] if c not in columns]
-            if missing:
-                raise _another_shape(path, ", ".join(missing))
-            migrations = frozenset(id for (id,) in ask("migrations"))
-            if unknown := migrations.difference(KNOWN_MIGRATIONS):
-                raise StoreRefused(
-                    f"[FAIL] the opencode store at {path} has unknown store migrations: "
-                    f"{_named(unknown)}; this engine reads opencode 2.2.5's store"
-                )
-            if any(ask(f"any row of {table}") for table in _UNREAD if table in present):
-                raise StoreRefused(
-                    f"[FAIL] the opencode store at {path} has rows in session_part or event, "
-                    "which this engine does not read"
-                )
-            sessions = [_SessionRow(*row) for row in ask("sessions")]
-            messages = [_MessageRow(*row) for row in ask("messages")]
-            ask("commit")
-            return _Rows(read_at, migrations, sessions, messages)
-    except sqlite3.Error as exc:
-        said = _sqlite_says(exc)
-    raise StoreRefused(f"[FAIL] cannot read the opencode store at {path}: {said}")
+        ask("read only")
+        ask("begin")
+        schema = ask("schema")
+        read_at = dt.datetime.now(dt.UTC)
+        if missing := _missing(schema):
+            raise _another_shape(path, ", ".join(missing))
+        tables = {name for _, name, *_ in schema}
+        present = [t for t in (*_REQUIRED, *_UNREAD) if t in tables]
+        for table in present:
+            columns = {row[1] for row in ask(f"columns of {table}")}
+            missing += [f"no column {table}.{c}" for c in READABLE[table] if c not in columns]
+        if missing:
+            raise _another_shape(path, ", ".join(missing))
+        migrations = frozenset(id for (id,) in ask("migrations"))
+        if unknown := migrations.difference(KNOWN_MIGRATIONS):
+            raise StoreRefused(
+                f"[FAIL] the opencode store at {path} has unknown store migrations: "
+                f"{_named(unknown)}; this engine reads opencode 2.2.5's store"
+            )
+        if any(ask(f"any row of {table}") for table in _UNREAD if table in present):
+            raise StoreRefused(
+                f"[FAIL] the opencode store at {path} has rows in session_part or event, "
+                "which this engine does not read"
+            )
+        sessions = [_SessionRow(*row) for row in ask("sessions")]
+        messages = [_MessageRow(*row) for row in ask("messages")]
+        ask("commit")
+        return _Rows(read_at, migrations, sessions, messages)
 
 
 def _text(raw: bytes) -> str | bytes:
@@ -361,9 +358,9 @@ _FIXED_MESSAGES = frozenset(
 )
 
 
-def _sqlite_says(exc: sqlite3.Error) -> str:
+def _error_says(exc: Exception) -> str:
     """SQLite's message when it is a fixed one, else only the kind of error."""
-    if str(exc) in _FIXED_MESSAGES:
+    if isinstance(exc, sqlite3.Error) and str(exc) in _FIXED_MESSAGES:
         return str(exc)
     return f"{type(exc).__name__} {getattr(exc, 'sqlite_errorname', '')}".strip()
 
@@ -408,7 +405,7 @@ class StoreSession:
 
 @dataclass(frozen=True)
 class StoreCall:
-    """One tool call the model made."""
+    """One tool call that the model made, or that the code of its `execute` call did."""
 
     name: str
     input: dict[str, Any]
@@ -416,6 +413,12 @@ class StoreCall:
     resolved: bool
     is_error: bool | None  # None while it is not resolved
     latency_ms: float | None  # the wait for a permission included
+    # An `execute` call without the list of the calls its code made. They are not known, and
+    # are lost for good when the process was killed.
+    unlisted: bool = False
+    # Of the calls an `execute` call's code made, the namespace of each that is in one of
+    # opencode's own. A server can have the same name, and its calls are then among them.
+    own_namespaces: tuple[str, ...] = ()
 
 
 class Migrations(NamedTuple):
@@ -459,6 +462,14 @@ class StoreSnapshot:
 _EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 _MAX_DEPTH = 64
 _SHELL = "shell"
+# The tool that runs code of the model's. By default the tools of an MCP server are called
+# only from such code.
+_EXECUTE = "execute"
+# What that code can call of opencode's own, as `<namespace>.<name>`. Its other functions
+# have no dot in their names.
+OWN_NAMESPACES = ("browser", "opencode")
+# Every other character opencode writes as `_`. The tool of a server has one dot.
+_INNER_NAME = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
 # The last seven hold no call and no tokens.
 _MESSAGE_TYPES = frozenset(
     {
@@ -512,7 +523,23 @@ class _Message:
 
 
 def open_store(path: Path) -> StoreSnapshot:
-    """Everything the engine reads of the opencode store at `path`, or StoreRefused."""
+    """Everything the engine reads of the opencode store at `path`, or StoreRefused.
+
+    An error of any type can carry the store's text: a schema name that is not UTF-8 makes
+    Python fail on SQLite's message about it, with the message in the error. So each one
+    becomes a refusal that gives its type, and is raised out of the handler, where nothing
+    is chained to it.
+    """
+    try:
+        return _snapshot(path)
+    except StoreRefused:
+        raise
+    except Exception as exc:
+        said = _error_says(exc)
+    raise StoreRefused(f"[FAIL] cannot read the opencode store at {path}: {said}")
+
+
+def _snapshot(path: Path) -> StoreSnapshot:
     rows = _read(path)
     if what := _uncountable(rows):
         raise _another_shape(path, what)
@@ -725,11 +752,19 @@ def _is_copy(
     return by_id
 
 
+# JSON can spell one half of a surrogate pair, as text cut inside an emoji leaves it. No file
+# can be written with it, so it is replaced.
+_MAYBE_HALF = re.compile(r"\\u[dD][89a-fA-F]")
+
+
 def _json_object(raw: object) -> dict[str, Any] | None:
     if not isinstance(raw, str):
         return None
     try:
         value = json.loads(raw)
+        if _MAYBE_HALF.search(raw):
+            whole = json.dumps(value, ensure_ascii=False).encode("utf-8", "replace")
+            value = json.loads(whole)
     except (ValueError, RecursionError):
         return None
     return value if isinstance(value, dict) else None
@@ -798,7 +833,8 @@ def _error_type(data: dict[str, Any]) -> str:
 
 
 def _calls(data: dict[str, Any], row_at: dt.datetime | None, tally: _Tally) -> list[StoreCall]:
-    """The tool calls of one assistant row, in the order of its content."""
+    """The tool calls of one assistant row, in the order of its content, each `execute` call
+    before the ones its code made."""
     content = data.get("content")
     if not isinstance(content, list):
         tally.unknown_shapes += 1
@@ -807,7 +843,12 @@ def _calls(data: dict[str, Any], row_at: dt.datetime | None, tally: _Tally) -> l
     for item in content:
         kind = _dict(item).get("type")
         if kind == "tool" and isinstance(item.get("name"), str):
-            found.append(_call(item, row_at, tally))
+            call = _call(item, row_at, tally)
+            if call.name == _EXECUTE:
+                inner, own = _inner_calls(item, call, tally)
+                found += [replace(call, own_namespaces=tuple(own)), *inner]
+            else:
+                found.append(call)
         elif kind not in ("text", "reasoning"):
             tally.unknown_shapes += 1
     return found
@@ -835,7 +876,54 @@ def _call(item: dict[str, Any], row_at: dt.datetime | None, tally: _Tally) -> St
         resolved=resolved,
         is_error=(status == "error" or failed) if resolved else None,
         latency_ms=latency,
+        unlisted=item["name"] == _EXECUTE and _tool_calls(item) is None,
     )
+
+
+def _tool_calls(item: dict[str, Any]) -> list[Any] | None:
+    listed = _dict(_dict(item.get("state")).get("metadata")).get("toolCalls")
+    return listed if isinstance(listed, list) else None
+
+
+def _inner_calls(
+    item: dict[str, Any], outer: StoreCall, tally: _Tally
+) -> tuple[list[StoreCall], list[str]]:
+    """The calls of MCP tools that the code of an `execute` call made, in the order they
+    started, each under the name `<server>_<tool>` that a direct call of the tool has; and
+    the namespaces of its calls in opencode's own.
+
+    opencode writes the list when the step ends, with a name and a status for each and no
+    time. What the code called of opencode's own is no call of a tool that anyone declares.
+    """
+    found: list[StoreCall] = []
+    own: list[str] = []
+    for entry in _tool_calls(item) or []:
+        name = _dict(entry).get("tool")
+        if not isinstance(name, str) or not _INNER_NAME.fullmatch(name):
+            tally.unknown_shapes += 1
+            continue
+        server, *tool = name.split(".")
+        if not tool:
+            continue
+        if server in OWN_NAMESPACES:
+            own.append(server)
+            continue
+        if len(tool) > 1:
+            tally.unknown_shapes += 1
+            continue
+        status = entry.get("status")
+        tally.unknown_shapes += status not in _ENDED
+        found.append(
+            StoreCall(
+                name=f"{server}_{tool[0]}",
+                input={},
+                at=outer.at,
+                resolved=True,
+                is_error=status == "error",
+                latency_ms=None,
+            )
+        )
+    return found, own
 
 
 def _fields(
@@ -893,17 +981,18 @@ def _turn(
     order: int,
     tally: _Tally,
 ) -> dict[str, Any] | None:
-    """One step of the model that used tokens, one that the person then stopped included.
+    """One step of the model that used tokens, however it ended: one that the person stopped
+    or the provider's filter blocked had used them, and the session's total holds them.
 
-    Tokens of a step the provider refused, that names no model or that has no time belong
-    to no turn, and are counted as a shape not known.
+    Tokens of a step that names no model or that has no time belong to no turn, and are
+    counted as a shape not known.
     """
     if fields is None:
         return None
     model = _dict(data.get("model"))
     provider, name = model.get("providerID"), model.get("id")
     named = isinstance(provider, str) and isinstance(name, str)
-    if not named or at is None or _error_type(data).startswith("provider."):
+    if not named or at is None:
         tally.unknown_shapes += 1
         return None
     return {"ts": at, "model": f"{provider}/{name}", "order": order, "fields": fields}

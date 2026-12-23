@@ -32,7 +32,9 @@ verbs that look at the machine read or write under the profile's `claude_home`, 
 session transcripts, `radar reconcile` its plugin and skill records, `radar versions` its
 plugin record, `radar bootstrap` surveys it, the gate's invariant scan reads the files a
 session loads from it, and the two feedback verbs keep their registry and inbox under it by
-default. Much of what makes this more than a spreadsheet is shaped around Claude Code.
+default. Much of what makes this more than a spreadsheet is shaped around Claude Code. The
+one verb that reads another harness is `radar field`, which takes opencode's sessions with
+`--source opencode`.
 
 **No, if** you want a dashboard. There is no server, no web app and no database: the
 catalogue is a directory of TOML files in git, and every artefact is regenerated from them.
@@ -51,7 +53,9 @@ catalogue is a directory of TOML files in git, and every artefact is regenerated
   every tool call. `radar field` mines them after the fact, so a tool you started watching
   today still has a history: its window starts at the entry's `[telemetry].since`, which
   `radar add` sets to today, and `radar field <tool> --since <an earlier date>` reads the
-  use before it.
+  use before it. `--source opencode` makes the same report, in a place of its own, from the
+  session store of opencode 2.2.5; see *Reading opencode's session store* in
+  [docs/concepts.md](docs/concepts.md).
 - **Convergence.** `radar apply` plans first, installs only on request, and never executes
   a removal — it proposes them and leaves them to you.
 
