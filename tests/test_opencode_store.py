@@ -30,6 +30,8 @@ from opencode_fixture import (
     PLANTED,
     T0,
     OpencodeStore,
+    execute,
+    inner,
     tool,
     usage,
 )
@@ -1102,6 +1104,128 @@ def test_text_and_two_calls_in_one_row(store):
     snapshot = open_store(store.path)
     assert [c.name for c in snapshot.calls["ses_a"]] == ["read", "write"]
     assert snapshot.unknown_shapes == 0
+
+
+def test_the_tools_called_inside_execute_are_calls_of_their_own(store):
+    """Under the name a direct call of the same tool has, at the time of the `execute` call."""
+    store.session("ses_a")
+    calls = [inner("widget.search", query="one"), inner("widget.break_it", "error")]
+    after = tool("widget_search", created=T0 + 9, completed=T0 + 10)
+    store.assistant("ses_a", 1, execute(*calls, created=T0 + 5, completed=T0 + 7), after)
+    snapshot = open_store(store.path)
+    outer, search, broken, direct = snapshot.calls["ses_a"]
+    assert (outer.name, outer.is_error, outer.latency_ms) == ("execute", False, 2.0)
+    assert (search.name, broken.name) == ("widget_search", "widget_break_it")
+    assert search.name == direct.name
+    for call, failed in ((search, False), (broken, True)):
+        assert (call.at, call.latency_ms) == (moment(T0 + 5), None)
+        assert (call.resolved, call.is_error) == (True, failed)
+    assert snapshot.unknown_shapes == 0
+
+
+@pytest.mark.parametrize(
+    ("name", "called"),
+    [
+        ("widget.search", "widget_search"),
+        ("widget_x.search", "widget_x_search"),
+        ("widget.x_search", "widget_x_search"),
+        ("dash-one.do-it", "dash-one_do-it"),
+        ("browsers.open", "browsers_open"),
+        ("search", None),
+        ("fetch", None),
+        ("opencode.models", None),
+        ("browser.tabs.list", None),
+        ("browser.open", None),
+    ],
+)
+def test_which_inner_names_are_a_servers_tool(store, name, called):
+    store.session("ses_a")
+    store.assistant("ses_a", 1, execute(inner(name)))
+    snapshot = open_store(store.path)
+    names = [c.name for c in snapshot.calls["ses_a"]]
+    assert names == ["execute", *([called] if called else [])]
+    assert snapshot.unknown_shapes == 0
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        PLANTED,
+        None,
+        [PLANTED],
+        {},
+        {"tool": 7, "status": "completed"},
+        {"tool": None},
+        {"tool": f"{PLANTED}.two.dots", "status": "completed"},
+        {"tool": f".{PLANTED}", "status": "completed"},
+        {"tool": f"{PLANTED}.", "status": "completed"},
+    ],
+)
+def test_an_inner_entry_that_names_no_tool_is_counted_and_not_shown(store, entry):
+    store.session("ses_a")
+    store.assistant("ses_a", 1, execute(entry, inner("widget.search")))
+    snapshot = open_store(store.path)
+    assert [c.name for c in snapshot.calls["ses_a"]] == ["execute", "widget_search"]
+    assert snapshot.unknown_shapes == 1
+    assert PLANTED not in repr(snapshot)
+
+
+def test_an_inner_call_of_an_unknown_status_is_counted_as_one(store):
+    store.session("ses_a")
+    store.assistant("ses_a", 1, execute(inner("widget.search", "running")))
+    snapshot = open_store(store.path)
+    call = snapshot.calls["ses_a"][1]
+    assert (call.resolved, call.is_error, snapshot.unknown_shapes) == (True, False, 1)
+
+
+def test_what_an_inner_call_was_given_is_not_kept(store):
+    store.session("ses_a")
+    store.assistant("ses_a", 1, execute(inner("widget.search", query=PLANTED)))
+    assert PLANTED not in repr(open_store(store.path))
+
+
+def test_code_that_failed_or_was_stopped_keeps_the_calls_it_had_made(store):
+    store.session("ses_a")
+    store.assistant("ses_a", 1, execute(inner("widget.search"), failed=True))
+    stopped = execute(inner("widget.search"), inner("widget.search", "error"), status="error")
+    store.assistant("ses_a", 2, stopped, finish="error", error=ABORTED)
+    calls = open_store(store.path).calls["ses_a"]
+    assert [c.name for c in calls] == ["execute", "widget_search"] + ["execute"] + [
+        "widget_search"
+    ] * 2
+    # Code that threw is a completed call to opencode, and what threw is not an inner call.
+    assert [c.is_error for c in calls] == [False, False, True, False, True]
+    assert not any(c.unlisted for c in calls)
+
+
+@pytest.mark.parametrize(
+    ("item", "unlisted"),
+    [
+        (tool("execute", "running", completed=None, metadata={}), True),
+        (tool("execute", "streaming", completed=None), True),
+        (tool("execute", "error"), True),
+        (tool("execute", metadata={"toolCalls": {}}), True),
+        (execute(), False),
+        (tool("shell", "running", completed=None), False),
+    ],
+)
+def test_an_execute_call_without_its_list_says_so(store, item, unlisted):
+    assert the_call(store, item).unlisted is unlisted
+
+
+def test_only_an_execute_calls_list_is_read(store):
+    metadata = {"toolCalls": [inner("widget.search")]}
+    assert the_call(store, tool("shell", metadata=metadata)).name == "shell"
+
+
+def test_the_inner_calls_a_fork_copied_are_replayed(store):
+    boundary = json.dumps({"type": "before", "messageID": "msg_gone"})
+    store.session("ses_fork", fork_session_id="ses_gone", fork_boundary=boundary)
+    store.assistant("ses_fork", 5, execute(inner("widget.search")), id="msg_copy_5")
+    store.assistant("ses_fork", 8, execute(inner("widget.break_it")))
+    snapshot = open_store(store.path)
+    assert [c.name for c in snapshot.replayed["ses_fork"]] == ["execute", "widget_search"]
+    assert [c.name for c in snapshot.calls["ses_fork"]] == ["execute", "widget_break_it"]
 
 
 def test_calls_come_in_the_order_of_their_rows(store):

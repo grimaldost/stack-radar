@@ -1108,7 +1108,8 @@ OPENCODE_CENSUS = (
     "session of its own: it is read when its own interval overlaps, its calls are credited to "
     "the main session it was started from, and it is never in the denominator. A fork counts "
     "as a session from the moment it was made, and the calls it copied are dropped. A session "
-    "in progress counts by its interval so far.",
+    "in progress counts by its interval so far. An MCP tool called from the code of an `execute` "
+    "call is a call of its own.",
     "",
     "It is still a ceiling rather than a count of hand-driven sessions: headless and "
     "scripted sessions are in the store too. "

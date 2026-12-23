@@ -400,7 +400,14 @@ The entry's matchers are the same three, read from opencode's calls:
 |---|---|---|---|
 | `shell` | `match_command`, through the same resolved chain | `input.command` | `cmd:` and the executable |
 | `skill` | `match_skill` | `input.id` | `skill:` and the id |
-| any other (`read`, `edit`, `subagent`, an MCP tool as `<server>_<tool>`) | `match` | the name | the name |
+| any other (`read`, `edit`, `subagent`, `execute`, an MCP tool as `<server>_<tool>`) | `match` | the name | the name |
+| an MCP tool called from the code of an `execute` call | `match` | `<server>.<tool>` in the call's `metadata.toolCalls` | `<server>_<tool>` |
+
+By default opencode offers an MCP server's tools only to the code that the model runs with
+`execute`; one whose configuration says `codemode: false` is offered as direct calls. A tool
+has one name in the report, whichever way it was called. Such an inner call takes the time of
+the `execute` call it was made from, which stays one call of its own, and has no latency:
+opencode stores neither.
 
 The opencode spelling of an MCP tool goes in the entry's `match` list, beside the Claude Code
 one.
@@ -465,6 +472,14 @@ these differences:
   measures the rest without a word. The same holds for the opportunity matchers. Names are
   matched as the operating system matches file names, so on Windows `WebFetch` finds
   opencode's `webfetch`, and elsewhere it does not.
+- An inner call is an attempt: opencode lists one that it refused, for a wrong argument, or
+  that the code did not wait for, with the errors. What the code calls of opencode's own
+  (`search`, `fetch`, `opencode.*`, `browser.*`) is not counted, and the tools of an MCP server
+  that is itself named `opencode` or `browser` are not told from those.
+- opencode writes any character of a server's or a tool's name other than an ASCII letter, a
+  digit, `_` and `-` as `_`, so two names can become one. In `<server>_<tool>` nothing says
+  where the server's name ends: `widget_x_search` can be `search` of `widget_x` or `x_search`
+  of `widget`.
 - A skill the person invokes is not counted, only one the model loads. Slash commands and
   hooks are measured on neither harness.
 - `--reconcile` is refused: the invocation table is of Claude Code's transcripts.

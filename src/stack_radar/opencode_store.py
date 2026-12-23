@@ -405,7 +405,7 @@ class StoreSession:
 
 @dataclass(frozen=True)
 class StoreCall:
-    """One tool call the model made."""
+    """One tool call that the model made, or that the code of its `execute` call did."""
 
     name: str
     input: dict[str, Any]
@@ -413,6 +413,9 @@ class StoreCall:
     resolved: bool
     is_error: bool | None  # None while it is not resolved
     latency_ms: float | None  # the wait for a permission included
+    # An `execute` call without the list of the calls its code made. They are not known, and
+    # are lost for good when the process was killed.
+    unlisted: bool = False
 
 
 class Migrations(NamedTuple):
@@ -456,6 +459,12 @@ class StoreSnapshot:
 _EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 _MAX_DEPTH = 64
 _SHELL = "shell"
+# The tool that runs code of the model's. By default the tools of an MCP server are called
+# only from such code.
+_EXECUTE = "execute"
+# What that code can call of opencode's own, as `<namespace>.<name>`. Its other functions
+# have no dot in their names.
+_OWN_NAMESPACES = ("opencode.", "browser.")
 # The last seven hold no call and no tokens.
 _MESSAGE_TYPES = frozenset(
     {
@@ -819,7 +828,8 @@ def _error_type(data: dict[str, Any]) -> str:
 
 
 def _calls(data: dict[str, Any], row_at: dt.datetime | None, tally: _Tally) -> list[StoreCall]:
-    """The tool calls of one assistant row, in the order of its content."""
+    """The tool calls of one assistant row, in the order of its content, each `execute` call
+    before the ones its code made."""
     content = data.get("content")
     if not isinstance(content, list):
         tally.unknown_shapes += 1
@@ -828,7 +838,10 @@ def _calls(data: dict[str, Any], row_at: dt.datetime | None, tally: _Tally) -> l
     for item in content:
         kind = _dict(item).get("type")
         if kind == "tool" and isinstance(item.get("name"), str):
-            found.append(_call(item, row_at, tally))
+            call = _call(item, row_at, tally)
+            found.append(call)
+            if call.name == _EXECUTE:
+                found.extend(_inner_calls(item, call, tally))
         elif kind not in ("text", "reasoning"):
             tally.unknown_shapes += 1
     return found
@@ -856,7 +869,44 @@ def _call(item: dict[str, Any], row_at: dt.datetime | None, tally: _Tally) -> St
         resolved=resolved,
         is_error=(status == "error" or failed) if resolved else None,
         latency_ms=latency,
+        unlisted=item["name"] == _EXECUTE and _tool_calls(item) is None,
     )
+
+
+def _tool_calls(item: dict[str, Any]) -> list[Any] | None:
+    listed = _dict(_dict(item.get("state")).get("metadata")).get("toolCalls")
+    return listed if isinstance(listed, list) else None
+
+
+def _inner_calls(item: dict[str, Any], outer: StoreCall, tally: _Tally) -> list[StoreCall]:
+    """The calls of MCP tools that the code of an `execute` call made, in the order they
+    started, each under the name `<server>_<tool>` that a direct call of the tool has.
+
+    opencode writes the list when the step ends, with a name and a status for each and no
+    time. What the code called of opencode's own is no call of a tool that anyone declares.
+    """
+    found = []
+    for entry in _tool_calls(item) or []:
+        name = _dict(entry).get("tool")
+        if isinstance(name, str) and ("." not in name or name.startswith(_OWN_NAMESPACES)):
+            continue
+        server, *tool = name.split(".") if isinstance(name, str) else ("",)
+        if not (server and len(tool) == 1 and tool[0]):
+            tally.unknown_shapes += 1
+            continue
+        status = entry.get("status")
+        tally.unknown_shapes += status not in _ENDED
+        found.append(
+            StoreCall(
+                name=f"{server}_{tool[0]}",
+                input={},
+                at=outer.at,
+                resolved=True,
+                is_error=status == "error",
+                latency_ms=None,
+            )
+        )
+    return found
 
 
 def _fields(

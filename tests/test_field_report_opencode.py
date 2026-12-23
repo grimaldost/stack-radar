@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 from conftest import REPO, Radar, bash, note, tool_result
-from opencode_fixture import PLANTED, T0, OpencodeStore, tool, usage
+from opencode_fixture import PLANTED, T0, OpencodeStore, execute, inner, tool, usage
 
 from stack_radar.field_report import Matchers, unseen_matchers
 
@@ -277,6 +277,69 @@ def test_an_mcp_tool_is_matched_by_its_opencode_name(radar, store):
     radar.tool("widget", entry('match = ["widget_*"]'))
     session(store, "ses_a", tool("widget_search"), tool("read"))
     assert [i["tool"] for i in report(radar)["invocations"]] == ["widget_search"]
+
+
+WIDGET = 'match = ["widget_*"]\nexposed = ["mcp__widget__search"]'
+
+
+def test_a_servers_tool_called_from_inside_execute_is_a_use(radar, store):
+    radar.tool("widget", entry(WIDGET))
+    session(store, "ses_a", execute(inner("widget.search", query="x")))
+    doc = report(radar)
+    m = doc["metrics"]
+    assert (m["invocations"], m["sessions_with_use"], m["errors"]) == (1, 1, 0)
+    assert m["exposure"]["used"] == ["search"] and m["exposure"]["unused"] == []
+    assert (m["latency_median_ms"], m["latency_p90_ms"]) == (None, None)
+    assert said(doc, "zero measured use") == []
+
+
+def test_a_direct_call_and_one_from_inside_execute_are_the_same_tool(radar, store):
+    radar.tool("widget", entry(WIDGET))
+    failed = execute(inner("widget.search", "error"), failed=True)
+    session(store, "ses_a", tool("widget_search", completed=T0 + 80), failed)
+    m = report(radar)["metrics"]
+    assert m["per_tool"] == [
+        {
+            "tool": "widget_search",
+            "invocations": 2,
+            "sessions": 1,
+            "errors": 1,
+            "median_ms": 80.0,
+            "p90_ms": 80.0,
+        }
+    ]
+
+
+def test_two_servers_whose_names_share_a_beginning(radar, store):
+    """The name says where the server's ends only before it is written with a `_`."""
+    radar.tool("widget", entry('match = ["widget_search", "widget_break_it"]'))
+    radar.tool("other", entry('match = ["widget_x_*"]', name="other"))
+    calls = [inner("widget.search"), inner("widget_x.search"), inner("widget_x.break_it")]
+    session(store, "ses_a", execute(*calls), tool("widget_x_search"))
+    assert [i["tool"] for i in report(radar)["invocations"]] == ["widget_search"]
+    other = report(radar, tool="other")["metrics"]["per_tool"]
+    assert [(t["tool"], t["invocations"]) for t in other] == [
+        ("widget_x_search", 2),
+        ("widget_x_break_it", 1),
+    ]
+
+
+def test_an_execute_call_a_fork_copied_drops_what_it_called(radar, store):
+    boundary = json.dumps({"type": "before", "messageID": "msg_gone"})
+    store.session("ses_fork", fork_session_id="ses_gone", fork_boundary=boundary)
+    store.assistant("ses_fork", 5, execute(inner("widget.search")), id="msg_copy_5")
+    store.assistant("ses_fork", 8, execute(inner("widget.search"), inner("widget.fetch")))
+    radar.tool("widget", entry(WIDGET))
+    m = report(radar)["metrics"]
+    assert (m["invocations"], m["replayed_dropped"]) == (2, 1)
+    m = report(radar, "--match", "*")["metrics"]
+    assert (m["invocations"], m["replayed_dropped"]) == (3, 2)
+
+
+def test_what_code_calls_of_opencodes_own_is_no_call(radar, store):
+    own = [inner("search"), inner("fetch"), inner("opencode.models"), inner("browser.tabs.list")]
+    session(store, "ses_a", execute(*own))
+    assert [i["tool"] for i in report(radar)["invocations"]] == ["execute"]
 
 
 def test_a_probe_for_every_name_counts_every_call_that_is_no_copy(radar, store):
@@ -733,6 +796,8 @@ def test_no_text_of_a_session_gets_out(radar, store):
         tool("shell", input={"command": f"make {PLANTED}"}, **output),
         tool("skill", input={"id": "kit:anchor", "note": PLANTED}, **output),
         tool("read", "error", input={"path": PLANTED}, **output),
+        execute(inner("widget.search", query=PLANTED), PLANTED, {"tool": 7, "x": PLANTED}),
+        execute(inner(f"{PLANTED}.a.b"), {"tool": PLANTED, "status": PLANTED}),
         {"type": PLANTED},
     ]
     store.assistant("ses_a", 5, {"type": "text", "text": PLANTED}, *calls)
@@ -740,7 +805,7 @@ def test_no_text_of_a_session_gets_out(radar, store):
     matchers = 'match = ["*"]\nmatch_command = ["make"]\nmatch_skill = ["*"]'
     radar.tool("widget", entry(matchers))
     done = radar.run("widget", *OPENCODE, "--json")
-    assert json.loads(done.stdout)["metrics"]["invocations"] == 3
+    assert json.loads(done.stdout)["metrics"]["invocations"] == 6
     console = radar.run("widget", *OPENCODE)
     for text in (
         done.stdout,
@@ -812,7 +877,8 @@ def test_all_writes_the_reports_each_entry_gets_alone(radar, store):
     radar.tool("beta", late)
     forked(store)
     make = tool("shell", input={"command": "make"})
-    session(store, "ses_late", make, at=T0 + 3 * DAY, time_idle=None, version="2.2.4")
+    made = execute(inner("widget.search"), inner("widget.search", "error"))
+    session(store, "ses_late", make, made, at=T0 + 3 * DAY, time_idle=None, version="2.2.4")
     done = radar.run("--all", "--source", "opencode", "--until", UNTIL)
     assert done.returncode == 0, done.stdout
     assert "3 entries with a matcher" in done.stdout
