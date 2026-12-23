@@ -449,7 +449,7 @@ class StoreSnapshot:
     malformed: int  # message rows whose data is not a JSON object
     malformed_assistant: int  # those of them that could have held calls or tokens
     unknown_shapes: int
-    anomalies: int  # broken chains of parents, and rows the two fork rules disagree on
+    anomalies: int  # broken chains of parents, and rows a fork's two rules disagree on
     orphans: int  # message rows whose session is not in the store
     findings: list[str]
 
@@ -459,7 +459,22 @@ class StoreSnapshot:
 _EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 _MAX_DEPTH = 64
 _SHELL = "shell"
-_MESSAGE_TYPES = frozenset({"user", "assistant", "idle", "compaction"})
+# The last seven hold no call and no tokens.
+_MESSAGE_TYPES = frozenset(
+    {
+        "user",
+        "assistant",
+        "idle",
+        "compaction",
+        "agent-switched",
+        "model-switched",
+        "location-switched",
+        "system",
+        "synthetic",
+        "skill",
+        "shell",
+    }
+)
 _ENDED = ("completed", "error")
 _UNDER_WAY = ("streaming", "running")
 
@@ -515,7 +530,7 @@ def open_store(path: Path) -> StoreSnapshot:
 
     read: dict[str, _SessionRead] = {}
     for s in rows.sessions:
-        boundary = _boundary_seq(s, seqs)
+        boundary = _boundary(s, seqs)
         messages = [
             _message(m, _is_copy(s, m, boundary, tally), tally)
             for m in sorted(by_session[s.id], key=lambda m: m.seq)
@@ -644,6 +659,7 @@ def _uncountable(rows: _Rows) -> str | None:
     """
     sessions = sum(
         not all(isinstance(v, str) for v in (s.id, s.directory, s.version))
+        or not isinstance(s.fork_session_id, str | None)
         or not all(_is_int(v) for v in s.totals)
         for s in rows.sessions
     )
@@ -669,30 +685,44 @@ def _roots(parents: Mapping[str, object], tally: _Tally) -> dict[str, str]:
     return roots
 
 
-def _boundary_seq(session: _SessionRow, seqs: Mapping[tuple[Any, Any], int]) -> int | None:
-    """Where in its source a fork was made. None when that row is gone, or was never said."""
-    message = (_json_object(session.fork_boundary) or {}).get("messageID")
+class _Boundary(NamedTuple):
+    """Where in its source a fork was made."""
+
+    type: object
+    seq: int
+
+
+def _boundary(session: _SessionRow, seqs: Mapping[tuple[Any, Any], int]) -> _Boundary | None:
+    """None when the row it names is gone from the source, or it names none."""
+    said = _json_object(session.fork_boundary) or {}
+    message = said.get("messageID")
     if session.fork_session_id is None or not isinstance(message, str):
         return None
-    return seqs.get((session.fork_session_id, message))
+    seq = seqs.get((session.fork_session_id, message))
+    return None if seq is None else _Boundary(said.get("type"), seq)
 
 
 def _is_copy(
-    session: _SessionRow, message: _MessageRow, boundary: int | None, tally: _Tally
+    session: _SessionRow, message: _MessageRow, boundary: _Boundary | None, tally: _Tally
 ) -> bool:
     """Whether a fork's row is a copy of its source's.
 
-    The rows up to the boundary are. A copy's id also ends in `_` and its `seq`, which
-    decides when the boundary row is gone and is only compared when it is not.
+    A copy keeps its `seq`, and its id ends in `_` and that `seq`. In a fork made `through`
+    a message the copies are also the rows up to it, and that decides. In one made `before`
+    a message it cannot: the fork's own rows go on from the last copy, and may start below
+    the message. There the id decides, and a copy from the message on is a disagreement.
     """
     if session.fork_session_id is None:
         return False
     by_id = isinstance(message.id, str) and message.id.endswith(f"_{message.seq}")
     if boundary is None:
         return by_id
-    by_place = message.seq <= boundary
-    tally.anomalies += by_place != by_id
-    return by_place
+    if boundary.type == "through":
+        by_place = message.seq <= boundary.seq
+        tally.anomalies += by_place != by_id
+        return by_place
+    tally.anomalies += boundary.type == "before" and by_id and message.seq >= boundary.seq
+    return by_id
 
 
 def _json_object(raw: object) -> dict[str, Any] | None:
@@ -736,19 +766,35 @@ def _session(
         label=slug_form(PurePath(row.directory)),
         first=first,
         last=max(own, default=updated or first),
-        in_progress=tally.moment(row.time_idle) is None or _open_ended(messages),
+        in_progress=_in_progress(tally.moment(row.time_idle), messages),
         version=row.version,
     )
 
 
-def _open_ended(messages: Sequence[_Message]) -> bool:
-    """Whether the last step neither completed nor has the idle row that ends a turn."""
+def _in_progress(idle: dt.datetime | None, messages: Sequence[_Message]) -> bool:
+    """Whether a turn is under way, by `time_idle` and the last step.
+
+    A session is idle from the end of its first turn, and its last step then either
+    completed or has the idle row of a turn that ended. A turn that ends because the person
+    declined a call leaves neither an idle row nor a new `time_idle`: its step says so.
+    """
+    idle_row = False
     for m in reversed(messages):
         if m.type == "idle":
-            return False
-        if m.type == "assistant":
-            return not _is_int(_dict(_dict(m.data).get("time")).get("completed"))
-    return False
+            idle_row = True
+        elif m.type == "assistant":
+            data = _dict(m.data)
+            completed = _is_int(_dict(data.get("time")).get("completed"))
+            if completed and _error_type(data) == "aborted":
+                return False
+            return idle is None or not (completed or idle_row)
+    return idle is None
+
+
+def _error_type(data: dict[str, Any]) -> str:
+    """The `type` of a step's error; empty when it has none."""
+    type = _dict(data.get("error")).get("type")
+    return type if isinstance(type, str) else ""
 
 
 def _calls(data: dict[str, Any], row_at: dt.datetime | None, tally: _Tally) -> list[StoreCall]:
@@ -847,16 +893,17 @@ def _turn(
     order: int,
     tally: _Tally,
 ) -> dict[str, Any] | None:
-    """One step of the model that used tokens. Tokens of a step that failed, or that names
-    no model, belong to no turn, and are counted as a shape not known."""
+    """One step of the model that used tokens, one that the person then stopped included.
+
+    Tokens of a step the provider refused, that names no model or that has no time belong
+    to no turn, and are counted as a shape not known.
+    """
     if fields is None:
         return None
     model = _dict(data.get("model"))
     provider, name = model.get("providerID"), model.get("id")
     named = isinstance(provider, str) and isinstance(name, str)
-    if not named or data.get("finish") == "error":
+    if not named or at is None or _error_type(data).startswith("provider."):
         tally.unknown_shapes += 1
-        return None
-    if at is None:  # its times were counted as they were read
         return None
     return {"ts": at, "model": f"{provider}/{name}", "order": order, "fields": fields}

@@ -608,6 +608,8 @@ def test_an_error_sqlite_words_itself_gives_only_its_name(store, spy):
         ("session_v2", "id", None),
         ("session_v2", "directory", b"x"),
         ("session_v2", "version", b"x"),
+        ("session_v2", "fork_session_id", PLANTED.encode()),
+        ("session_v2", "fork_session_id", b""),
         ("session_v2", "tokens_input", PLANTED),
         ("session_v2", "tokens_cache_write", 1.5),
         ("session_message", "seq", PLANTED),
@@ -724,6 +726,44 @@ def test_a_resumed_turn_is_in_progress_until_its_idle_row(store):
     assert open_store(store.path).sessions[0].in_progress is False
 
 
+ABORTED = {"type": "aborted", "message": "Step interrupted"}
+
+
+@pytest.mark.parametrize("idle", [T0 + 5, None], ids=["idle-before", "never-idle"])
+def test_a_declined_step_is_over_though_no_idle_row_follows(store, idle):
+    """A plain decline ends the turn and leaves `time_idle` as it was."""
+    store.session("ses_a", time_idle=idle)
+    if idle:
+        store.assistant("ses_a", 5)
+        store.idle("ses_a", 19)
+    store.message("ses_a", "user", 22, {"text": "a prompt"})
+    store.assistant("ses_a", 23, tool("shell", "error"), finish="error", error=ABORTED)
+    assert open_store(store.path).sessions[0].in_progress is False
+
+
+@pytest.mark.parametrize(
+    ("row", "idle", "in_progress"),
+    [
+        ({"error": ABORTED, "time": {"created": T0}}, None, True),
+        ({"error": ABORTED, "time": {"created": T0}}, T0, True),
+        ({"error": {"type": "provider.transport"}}, None, True),
+        ({"finish": "tool-calls"}, None, True),
+        ({"finish": "tool-calls"}, T0, False),
+    ],
+)
+def test_a_step_that_was_not_stopped_and_ended_is_judged_as_before(store, row, idle, in_progress):
+    store.session("ses_a", time_idle=idle)
+    store.assistant("ses_a", 5, **row)
+    assert open_store(store.path).sessions[0].in_progress is in_progress
+
+
+def test_a_step_after_a_declined_one_is_the_one_that_tells(store):
+    store.session("ses_a", time_idle=None)
+    store.assistant("ses_a", 23, finish="error", error=ABORTED)
+    store.assistant("ses_a", 36, time={"created": T0})
+    assert open_store(store.path).sessions[0].in_progress is True
+
+
 def test_a_row_of_no_session_is_said_and_not_counted(store):
     store.session("ses_a")
     store.assistant("ses_gone", 1, tool("read"), tokens=usage(5, 5))
@@ -822,6 +862,93 @@ def test_when_the_two_rules_disagree_the_boundary_decides_and_it_is_counted(stor
     assert [c.name for c in snapshot.replayed["ses_fork"]] == ["shell", "write"]
     assert [c.name for c in snapshot.calls["ses_fork"]] == ["read", "edit"]
     assert snapshot.anomalies == 2
+
+
+def boundary_of(store: OpencodeStore, kind: Any, session: str, seq: int) -> str:
+    """`fork_boundary` naming the row of `session` at `seq`."""
+    [[message]] = store.db.execute(
+        "SELECT id FROM session_message WHERE session_id = ? AND seq = ?", (session, seq)
+    )
+    return json.dumps({"type": kind, "messageID": message})
+
+
+def turn_rows(store: OpencodeStore, session: str, user: int, tokens: int) -> None:
+    """The four rows of a turn, at the distances a real one has: a step that calls a tool,
+    a step that answers, and the end. The tool is named after its place."""
+    name = f"{session}_at_{user + 1}"
+    store.message(session, "user", user, {"text": "a prompt"})
+    store.assistant(session, user + 1, tool(name), tokens=usage(tokens))
+    store.assistant(session, user + 10, tokens=usage(tokens))
+    store.idle(session, user + 15)
+
+
+def copy_rows(store: OpencodeStore, source: str, fork: str, before: int) -> None:
+    """The rows of `source` below a `seq`, as a fork keeps them: new ids, all else equal."""
+    rows = store.db.execute(
+        "SELECT type, seq, time_created, data FROM session_message"
+        " WHERE session_id = ? AND seq < ? ORDER BY seq",
+        (source, before),
+    ).fetchall()
+    for type, seq, at, data in rows:
+        store.message(fork, type, seq, data, id=f"msg_{fork}Fresh_{seq}", at=at)
+
+
+def forked_before(store: OpencodeStore) -> None:
+    """The layout measured in forks made from a message. The `seq` of a fork's own rows
+    goes on from the last copy, and viewing the source takes a `seq` that leaves no row, so
+    they start below the `seq` of the message the fork was made from.
+    """
+    store.session("sesS")
+    for user in (4, 23, 42):
+        turn_rows(store, "sesS", user, 1)
+    for fork, source, before, own in (
+        ("sesF1", "sesS", 23, (22, 41)),
+        ("sesF3", "sesF1", 41, (40,)),
+        ("sesF4", "sesF1", 4, (3,)),
+        ("sesF5", "sesS", 4, (3,)),
+    ):
+        store.session(
+            fork, fork_session_id=source, fork_boundary=boundary_of(store, "before", source, before)
+        )
+        copy_rows(store, source, fork, before)
+        for user in own:
+            turn_rows(store, fork, user, 10)
+        store.db.execute(
+            "UPDATE session_v2 SET tokens_input = ? WHERE id = ?", (20 * len(own), fork)
+        )
+
+
+def test_a_fork_made_before_a_message_keeps_its_own_first_rows(store):
+    forked_before(store)
+    snapshot = open_store(store.path)
+    own = {f: [c.name for c in snapshot.calls[f]] for f in ("sesF1", "sesF3", "sesF4", "sesF5")}
+    assert own == {
+        "sesF1": ["sesF1_at_23", "sesF1_at_42"],
+        "sesF3": ["sesF3_at_41"],
+        "sesF4": ["sesF4_at_4"],
+        "sesF5": ["sesF5_at_4"],
+    }
+    assert [c.name for c in snapshot.replayed["sesF1"]] == ["sesS_at_5"]
+    assert [c.name for c in snapshot.replayed["sesF3"]] == ["sesS_at_5", "sesF1_at_23"]
+    assert not snapshot.replayed["sesF4"] and not snapshot.replayed["sesF5"]
+    turns = {f: [t["fields"]["input_tokens"] for t in snapshot.turns[f]] for f in own}
+    assert turns == {"sesF1": [10] * 4, "sesF3": [10] * 2, "sesF4": [10] * 2, "sesF5": [10] * 2}
+    assert [snapshot.fork_copies[f] for f in own] == [4, 8, 0, 0]
+    assert all(snapshot.unattributed[f] == NOTHING for f in own)
+    assert snapshot.anomalies == 0
+
+
+@pytest.mark.parametrize("kind", ["before", "a-new-type", None, ["through"]])
+def test_only_a_boundary_of_type_through_decides_by_place(store, kind):
+    """The fork holds copies up to 48 and its own from 51; the boundary is put at 48."""
+    forked(store)
+    boundary = boundary_of(store, kind, "ses_source", 48)
+    store.db.execute("UPDATE session_v2 SET fork_boundary = ? WHERE id = 'ses_fork'", (boundary,))
+    store.assistant("ses_fork", 47, tool("edit"))
+    snapshot = open_store(store.path)
+    assert [c.name for c in snapshot.calls["ses_fork"]] == ["edit", "read"]
+    # `before` a message, that message is not copied: its copy here is one too many.
+    assert snapshot.anomalies == (1 if kind == "before" else 0)
 
 
 def test_a_fork_of_a_fork(store):
@@ -976,6 +1103,26 @@ def test_an_assistant_row_without_content_is_counted(store):
     assert (snapshot.malformed, snapshot.unknown_shapes) == (0, 1)
 
 
+@pytest.mark.parametrize(
+    "type",
+    [
+        "agent-switched",
+        "model-switched",
+        "location-switched",
+        "system",
+        "synthetic",
+        "skill",
+        "shell",
+    ],
+)
+def test_the_other_message_types_of_2_2_5_are_known_and_hold_no_use(store, type):
+    store.session("ses_a")
+    store.message("ses_a", type, 1, {"content": [tool("shell")], "tokens": usage(5, 5)})
+    snapshot = open_store(store.path)
+    assert snapshot.unknown_shapes == 0 and snapshot.findings == []
+    assert snapshot.calls["ses_a"] == [] and snapshot.turns["ses_a"] == []
+
+
 def test_an_unknown_message_type_is_counted(store):
     store.session("ses_a")
     store.message("ses_a", PLANTED, 1, {"content": [tool("read")]})
@@ -1025,6 +1172,43 @@ def test_a_turn_maps_the_stored_tokens(store):
     ]
 
 
+@pytest.mark.parametrize(
+    "error", [ABORTED, {"type": "a-new-type"}, {"type": ["provider."]}, {}, None]
+)
+def test_a_step_a_person_stopped_is_a_turn_when_it_has_tokens(store, error):
+    """The provider had finished it, and the session's total holds its tokens."""
+    store.session("ses_a", tokens_input=2997, tokens_output=300, tokens_reasoning=30)
+    stopped = tool("shell", "error")
+    tokens = usage(2997, 300, 30)
+    store.assistant("ses_a", 23, stopped, finish="error", error=error, tokens=tokens)
+    snapshot = open_store(store.path)
+    [turn] = snapshot.turns["ses_a"]
+    assert turn["fields"]["input_tokens"] == 2997 and turn["fields"]["output_tokens"] == 330
+    assert snapshot.unattributed["ses_a"] == NOTHING
+    assert snapshot.unknown_shapes == 0
+
+
+def test_a_step_stopped_before_the_provider_finished_is_no_turn(store):
+    store.session("ses_a")
+    store.assistant("ses_a", 5, {"type": "text", "text": "wor"}, finish="error", error=ABORTED)
+    snapshot = open_store(store.path)
+    assert snapshot.turns["ses_a"] == [] and snapshot.unknown_shapes == 0
+
+
+def test_a_step_with_tokens_and_no_time_is_counted(store):
+    """The schema wants a time; without one the row can be put in no window."""
+    store.db.execute("DROP TABLE session_message")
+    store.db.execute(
+        "CREATE TABLE session_message (id, session_id, type, seq, time_created, time_updated, data)"
+    )
+    store.session("ses_a")
+    store.assistant("ses_a", 1, tokens=usage(5, 5), at=None, time={"completed": T0})
+    store.assistant("ses_a", 2, at=None, time={"completed": T0})
+    snapshot = open_store(store.path)
+    assert snapshot.turns["ses_a"] == []
+    assert snapshot.unknown_shapes == 1
+
+
 def test_turns_are_in_time_order(store):
     store.session("ses_a")
     for seq, at in ((1, 30), (2, 10), (3, 10)):
@@ -1052,7 +1236,7 @@ def test_rows_that_are_no_turn(store):
         {"model": {"id": "model-a"}},
         {"model": {**MODEL, "id": 7}},
         {"model": "model-a"},
-        {"finish": "error"},
+        {"finish": "error", "error": {"type": "provider.invalid-request"}},
         {"tokens": [1]},
     ],
 )
