@@ -17,7 +17,7 @@ import pytest
 from conftest import REPO, Radar, bash, note, tool_result
 from opencode_fixture import PLANTED, T0, OpencodeStore, tool, usage
 
-from stack_radar.field_report import Matchers, unseen_occasions
+from stack_radar.field_report import Matchers, unseen_matchers
 
 DAY = 86_400_000
 SINCE, UNTIL = "2026-12-10", "2026-12-31"
@@ -428,7 +428,75 @@ def test_occasions_opencode_can_show_keep_the_note_of_today(radar, store, occasi
     ],
 )
 def test_which_names_no_opencode_call_can_meet(glob, blind):
-    assert unseen_occasions(Matchers([glob], [], [])) == ([glob] if blind else [])
+    assert unseen_matchers(Matchers([glob], [], [])) == ([glob] if blind else [])
+
+
+CANNOT_TELL_USE = "this source cannot tell whether the tool was used"
+CONCLUSIONS = (
+    "is settled",
+    "already excluded",
+    "what remains is",
+    "points at reading",
+    NEVER_AROSE,
+)
+
+
+@pytest.mark.parametrize("uses", ['["mcp__w__*"]', '["mcp__w__*", "NotebookEdit"]'])
+@pytest.mark.parametrize(("seen", "occasions"), [("grep", 1), ("read", 0)])
+def test_a_use_this_source_cannot_show_settles_no_reading(radar, store, uses, seen, occasions):
+    """Occasions are seen here, or could be; whether one was taken is not."""
+    extra = 'opportunity_match = ["grep"]\nalso_runs_in = ["a git hook"]'
+    radar.tool("widget", entry(f"match = {uses}\n{extra}"))
+    session(store, "ses_a", tool("w_search"), tool(seen))
+    doc = report(radar)
+    [finding] = said(doc, "zero measured use")
+    assert CANNOT_TELL_USE in finding and f"{occasions} session(s) had an opportunity" in finding
+    assert "a git hook" in finding
+    assert [c for c in CONCLUSIONS if c in finding] == []
+    m = doc["metrics"]
+    assert (m["opportunity_sessions"], m["opportunity_invocations"]) == (occasions, occasions)
+    assert m["taken_ratio"] is None and m["sessions_with_use_among_opportunity"] is None
+    md = written(radar)["md"]
+    assert "| of those, sessions that used the tool | n/a |" in md
+    assert "| taken ratio | n/a |" in md
+
+
+def test_neither_a_use_nor_an_occasion_this_source_can_show(radar, store):
+    radar.tool("widget", entry('match = ["mcp__w__*"]\nopportunity_match = ["mcp__u__*"]'))
+    session(store, "ses_a", tool("read"))
+    [finding] = said(report(radar), "zero measured use")
+    assert CANNOT_TELL_USE in finding
+    assert "this source cannot tell whether an occasion arose" in finding
+    assert [c for c in CONCLUSIONS if c in finding] == []
+
+
+def test_a_use_this_source_could_show_keeps_the_ratio_and_the_note(radar, store):
+    uses = 'match = ["mcp__w__*", "w_*"]\nopportunity_match = ["grep"]'
+    radar.tool("widget", entry(uses))
+    session(store, "ses_a", tool("grep"))
+    doc = report(radar)
+    assert doc["metrics"]["taken_ratio"] == 0.0
+    assert doc["metrics"]["sessions_with_use_among_opportunity"] == 0
+    [finding] = said(doc, "zero measured use")
+    assert finding.endswith("reading (1) is settled and what remains is (2) against (3).")
+    assert "| of those, sessions that used the tool | 0/1 (0%) |" in written(radar)["md"]
+
+
+def test_a_use_that_was_seen_after_all_keeps_the_ratio(radar, store):
+    """A server can be named so that its tools read like Claude Code's."""
+    radar.tool("widget", entry('match = ["mcp__w__*"]\nopportunity_match = ["grep"]'))
+    session(store, "ses_a", tool("grep"), tool("mcp__w__search"))
+    m = report(radar)["metrics"]
+    assert (m["invocations"], m["taken_ratio"]) == (1, 1.0)
+
+
+def test_the_claude_path_keeps_its_ratio(radar):
+    radar.tool("widget", entry('match = ["mcp__w__*"]\nopportunity_match = ["Bash"]'))
+    radar.session("s1", [bash("t1", "2026-12-19T12:00:00.000Z", "make")])
+    doc = radar.report("widget", *WINDOW)
+    assert doc["metrics"]["taken_ratio"] == 0.0
+    [finding] = said(doc, "zero measured use")
+    assert "reading (1) is settled" in finding
 
 
 def test_the_claude_path_keeps_its_note_on_occasions(radar):

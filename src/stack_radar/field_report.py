@@ -207,11 +207,10 @@ def claude_only_matchers(m: Matchers) -> list[str]:
     return m.tool
 
 
-def unseen_occasions(m: Matchers) -> list[str]:
-    """The globs of the opportunity matchers `m` when no call in an opencode store can meet
-    any of them, else none. An occasion is often marked by one of Claude Code's own tools
-    (`NotebookEdit`), so its plain names count as well as its MCP ones, unless opencode has a
-    tool that the glob matches."""
+def unseen_matchers(m: Matchers) -> list[str]:
+    """The globs of `m` when no call in an opencode store can meet any of them, else none. A
+    matcher can name one of Claude Code's own tools (`NotebookEdit`), so its plain names count
+    as well as its MCP ones, unless opencode has a tool that the glob matches."""
     if m.skill or m.command:
         return []
     for g in m.tool:
@@ -1050,8 +1049,12 @@ def opportunity_section(d: dict) -> list[str]:
         "| metric | value |",
         "|---|---|",
         f"| sessions with an opportunity | {m['opportunity_sessions']} |",
-        f"| of those, sessions that used the tool | "
-        f"{fmt_rate(m['sessions_with_use_among_opportunity'] or 0, m['opportunity_sessions'])} |",
+        "| of those, sessions that used the tool | "
+        + (
+            "n/a |"
+            if m["sessions_with_use_among_opportunity"] is None
+            else f"{fmt_rate(m['sessions_with_use_among_opportunity'], m['opportunity_sessions'])} |"
+        ),
         f"| taken ratio | {m['taken_ratio'] if m['taken_ratio'] is not None else 'n/a'} |",
         f"| opportunity invocations | {m['opportunity_invocations']} |",
         "",
@@ -1068,7 +1071,7 @@ def opportunity_section(d: dict) -> list[str]:
             f"| {md_code(t['tool'])} | {t['invocations']} | {t['sessions']} |"
             for t in m["opportunity_tools"]
         ]
-    elif d.get("source") and unseen_occasions(occasions):
+    elif d.get("source") and unseen_matchers(occasions):
         L.append(
             "No opportunity tool was seen in the window, and none could be: every matcher is a "
             "name of Claude Code's, which no opencode call carries, so this source cannot tell "
@@ -1783,7 +1786,7 @@ def prepare_tool(
             "opencode call carries; a zero here is not evidence - add the opencode spelling "
             "<server>_<tool> to [telemetry].match"
         )
-    unseen = unseen_occasions(opportunity) if opencode else []
+    unseen = unseen_matchers(opportunity) if opencode else []
     if unseen:
         findings.append(
             f"[WARN] {name}: every opportunity matcher is a name of Claude Code's (such as "
@@ -1964,6 +1967,9 @@ def finish_tool(
     # can, and pretending otherwise would be the tidy lie this script exists to remove.
     opportunity_sessions = {i["session"] for i in chances_in_window}
     took_it = opportunity_sessions & used_sessions
+    # With no use matcher that this source could show, whether an occasion was taken is not
+    # known: a ratio of 0.0 would say that it was not.
+    unseen_use = bool(opencode and not in_window and unseen_matchers(plan.use))
     opportunity_names = sorted({i["tool"] for i in chances_in_window})
     opportunity_tools = sorted(
         (
@@ -2020,9 +2026,13 @@ def finish_tool(
         # opportunity" is a measurement; "nobody said what an opportunity looks like" is
         # not, and collapsing the two is how a zero comes to read as evidence.
         "opportunity_sessions": len(opportunity_sessions) if opportunity.declared() else None,
-        "sessions_with_use_among_opportunity": len(took_it) if opportunity.declared() else None,
+        "sessions_with_use_among_opportunity": (
+            len(took_it) if opportunity.declared() and not unseen_use else None
+        ),
         "taken_ratio": (
-            round(len(took_it) / len(opportunity_sessions), 3) if opportunity_sessions else None
+            round(len(took_it) / len(opportunity_sessions), 3)
+            if opportunity_sessions and not unseen_use
+            else None
         ),
         "opportunity_invocations": len(chances_in_window) if opportunity.declared() else None,
         "opportunity_tools": opportunity_tools,
@@ -2134,17 +2144,32 @@ def finish_tool(
         # also_runs_in belongs here as much as in the thin-surface branch below, and was
         # consulted only there: an entry that runs entirely inside git hooks or CI reads
         # ZERO here, which is the strongest possible version of the same false conclusion.
-        if also_runs_in:
+        if unseen_use:
+            parts.append(
+                "The entry's matchers are all names of Claude Code's, which no opencode call "
+                "carries, so this source cannot tell whether the tool was used, and every reading "
+                "stays open."
+            )
+        if unseen_use and also_runs_in:
+            parts.append(
+                f"The entry also declares surfaces no session records: {', '.join(also_runs_in)}."
+            )
+        elif also_runs_in:
             parts.append(
                 "The entry declares surfaces no transcript records - "
                 f"{', '.join(also_runs_in)} - so reading (2) is already excluded and the "
                 "zero measures reach, not use."
             )
-        if opencode and unseen_occasions(opportunity) and not opportunity_sessions:
+        if opencode and unseen_matchers(opportunity) and not opportunity_sessions:
             parts.append(
                 "The entry's opportunity matchers are all names of Claude Code's, which no "
                 "opencode call carries, so this source cannot tell whether an occasion arose, and "
                 "reading (1) stays open."
+            )
+        elif opportunity.declared() and unseen_use:
+            parts.append(
+                f"{len(opportunity_sessions)} session(s) had an opportunity by the entry's own "
+                "opportunity matchers; whether one was taken cannot be seen here."
             )
         elif opportunity.declared():
             parts.append(

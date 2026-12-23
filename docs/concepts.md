@@ -431,6 +431,7 @@ these differences:
 | `metrics.transcripts_excluded_by_timestamp`, `metrics.sessions_dated_by_mtime` | always 0: opencode stores no file times |
 | `metrics.replayed_dropped` | matching calls in a fork's copies of its source's rows |
 | `metrics.slugs[].slug` | the main session's working folder, spelled as Claude Code spells one |
+| `metrics.taken_ratio`, `metrics.sessions_with_use_among_opportunity` | `null` when no opencode call can meet any of the use matchers: whether an occasion was taken is then not known |
 | `metrics.exposure` | a used name counts as the longest declared leaf it ends in, since `<server>_<tool>` does not show where the server's name ends |
 | `findings` | worded for a store. A `[NOTE]` when the oldest session starts after `--since` stands where the retention warning does; there is no prescan warning; the sessions in progress and what the reader could not count are said |
 
