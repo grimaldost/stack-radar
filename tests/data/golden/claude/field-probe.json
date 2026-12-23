@@ -1,0 +1,206 @@
+{
+  "generated_by": "radar field",
+  "generated_at": "2000-01-01T00:00:00+00:00",
+  "descriptive_only": "DESCRIPTIVE ONLY - no control arm, no counterfactual, no randomisation. These counts say whether an opportunity to use the tool ever arose and whether it was taken. They do NOT say the tool helped, and no number here may be quoted as an effect size.",
+  "tool": "widget",
+  "ring": "pilot",
+  "environment": "default",
+  "claude_home": "<tmp>/home",
+  "match": [
+    "mcp__*__search"
+  ],
+  "match_skill": [
+    "widget:*"
+  ],
+  "match_command": [
+    "widget-cli",
+    "widget_cli"
+  ],
+  "opportunity_match": [],
+  "opportunity_match_skill": [],
+  "opportunity_match_command": [],
+  "also_runs_in": [
+    "a git hook"
+  ],
+  "match_override": true,
+  "window": {
+    "since": "2026-08-01",
+    "until": "2026-08-31",
+    "days": 31
+  },
+  "scan": {
+    "transcripts_on_disk": 2,
+    "in_time_window": 2,
+    "prescan_hits": 2,
+    "parsed": 2,
+    "malformed_lines": 1,
+    "wall_clock_s": 0.0,
+    "oldest_record_by_head_scan": "2026-07-30"
+  },
+  "metrics": {
+    "sessions_in_window": 2,
+    "transcripts_excluded_by_timestamp": 0,
+    "sessions_dated_by_mtime": 0,
+    "replayed_dropped": 0,
+    "sessions_with_use": 2,
+    "sessions_with_use_outside_census": 0,
+    "invocations": 4,
+    "invocations_per_used_session": 2.0,
+    "resolved": 4,
+    "unresolved": 0,
+    "errors": 1,
+    "error_rate": 0.25,
+    "latency_median_ms": 1750.0,
+    "latency_p90_ms": 3000.0,
+    "days_with_use": 2,
+    "main_invocations": 4,
+    "subagent_invocations": 0,
+    "first_seen": "2026-08-05T10:00:00+00:00",
+    "last_seen": "2026-08-06T10:00:00+00:00",
+    "opportunity_sessions": null,
+    "sessions_with_use_among_opportunity": null,
+    "taken_ratio": null,
+    "opportunity_invocations": null,
+    "opportunity_tools": [],
+    "per_tool": [
+      {
+        "tool": "cmd:widget-cli",
+        "invocations": 1,
+        "sessions": 1,
+        "errors": 0,
+        "median_ms": 1500.0,
+        "p90_ms": 1500.0
+      },
+      {
+        "tool": "cmd:widget_cli",
+        "invocations": 1,
+        "sessions": 1,
+        "errors": 1,
+        "median_ms": 250.0,
+        "p90_ms": 250.0
+      },
+      {
+        "tool": "mcp__widget__search",
+        "invocations": 1,
+        "sessions": 1,
+        "errors": 0,
+        "median_ms": 2000.0,
+        "p90_ms": 2000.0
+      },
+      {
+        "tool": "skill:widget:setup",
+        "invocations": 1,
+        "sessions": 1,
+        "errors": 0,
+        "median_ms": 3000.0,
+        "p90_ms": 3000.0
+      }
+    ],
+    "slugs": [
+      {
+        "slug": "C--Users-x-Documents-p",
+        "invocations": 3
+      },
+      {
+        "slug": "C--Users-x-Documents-q",
+        "invocations": 1
+      }
+    ],
+    "exposure": {
+      "declared": [
+        "mcp__widget__search",
+        "mcp__widget__fetch"
+      ],
+      "used": [
+        "cmd:widget-cli",
+        "cmd:widget_cli",
+        "search",
+        "skill:widget:setup"
+      ],
+      "unused": [
+        "fetch"
+      ],
+      "undeclared_used": [
+        "cmd:widget-cli",
+        "cmd:widget_cli",
+        "skill:widget:setup"
+      ]
+    }
+  },
+  "reconcile": null,
+  "pilot_exit": {
+    "adopt_if": "used somewhere",
+    "decline_if": "used nowhere",
+    "min_sessions_with_use": 5,
+    "min_invocations": 2,
+    "max_error_rate": 0.9
+  },
+  "pilot_exit_evaluated": true,
+  "was_pilot": true,
+  "checks": [
+    {
+      "check": "min_sessions_with_use",
+      "verdict": "NOT met",
+      "detail": "sessions_with_use=2 vs min_sessions_with_use=5"
+    },
+    {
+      "check": "min_invocations",
+      "verdict": "met",
+      "detail": "invocations=4 vs min_invocations=2"
+    },
+    {
+      "check": "max_error_rate",
+      "verdict": "met",
+      "detail": "error_rate=0.25 vs max_error_rate=0.9"
+    }
+  ],
+  "findings": [
+    "[NOTE] widget: pre-registered min_sessions_with_use not met - sessions_with_use=2 vs min_sessions_with_use=5",
+    "[WARN] widget: error rate 25.0% over 4 resolved calls",
+    "[NOTE] widget: 1 unparseable transcript line(s) skipped"
+  ],
+  "invocations_recorded": 4,
+  "invocations_truncated": false,
+  "invocations": [
+    {
+      "tool": "cmd:widget-cli",
+      "at": "2026-08-05T10:00:00+00:00",
+      "session": "s1",
+      "slug": "C--Users-x-Documents-p",
+      "subagent": false,
+      "latency_ms": 1500.0,
+      "is_error": false,
+      "resolved": true
+    },
+    {
+      "tool": "cmd:widget_cli",
+      "at": "2026-08-05T10:01:00+00:00",
+      "session": "s1",
+      "slug": "C--Users-x-Documents-p",
+      "subagent": false,
+      "latency_ms": 250.0,
+      "is_error": true,
+      "resolved": true
+    },
+    {
+      "tool": "skill:widget:setup",
+      "at": "2026-08-05T10:02:00+00:00",
+      "session": "s1",
+      "slug": "C--Users-x-Documents-p",
+      "subagent": false,
+      "latency_ms": 3000.0,
+      "is_error": false,
+      "resolved": true
+    },
+    {
+      "tool": "mcp__widget__search",
+      "at": "2026-08-06T10:00:00+00:00",
+      "session": "s2",
+      "slug": "C--Users-x-Documents-q",
+      "subagent": false,
+      "latency_ms": 2000.0,
+      "is_error": false,
+      "resolved": true
+    }
+  ]
+}

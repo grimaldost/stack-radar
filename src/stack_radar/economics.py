@@ -50,10 +50,10 @@ import datetime as dt
 import json
 import statistics
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from .field_report import discover
 from .radar_lib import (
     begin_command,
     default_environment,
@@ -61,6 +61,7 @@ from .radar_lib import (
     load_environment,
     reports_profile_errors,
 )
+from .sources import ClaudeSource, TurnGroup
 
 SCHEMA_VERSION = 1
 
@@ -140,7 +141,7 @@ def _timestamp(raw: object) -> dt.datetime | None:
 
 
 class Counters:
-    """What reading the files found that was not a turn."""
+    """What reading a source found that was not a turn."""
 
     def __init__(self) -> None:
         self.malformed = 0
@@ -233,10 +234,16 @@ def _summary(values: list[float], *, total: bool = False) -> dict[str, float | i
 
 
 def analyse(
-    files: list[tuple[Path, str, str, bool]], since: dt.date, until: dt.date
+    groups: Iterable[TurnGroup],
+    since: dt.date,
+    until: dt.date,
+    counters: Counters | None = None,
 ) -> dict[str, Any]:
-    """The report document, before the run's own metadata is added."""
-    counters = Counters()
+    """The report document, before the run's own metadata is added.
+
+    `counters` is the one the source of `groups` was given; it is read after the last
+    group, since a source counts as it goes. Without one the two counts are 0.
+    """
     totals = _block()
     sides = {"main": _block(), "sidechain": _block()}
     models: dict[str, dict[str, int]] = {}
@@ -252,17 +259,8 @@ def analyse(
     eligible = 0
     rows: list[dict[str, Any]] = []
     read = 0
-    # A transcript last written before the window opened holds no record inside it.
-    floor = dt.datetime.combine(since, dt.time(), tzinfo=dt.UTC).timestamp()
 
-    for path, session_id, _slug, is_subagent in files:
-        try:
-            if path.stat().st_mtime < floor:
-                continue
-            turns = read_turns(path, counters)
-        except OSError:
-            counters.malformed += 1
-            continue
+    for session_id, agent, is_subagent, turns in groups:
         read += 1
         turns = [t for t in turns if since <= t["ts"].date() <= until]
         if not turns:
@@ -316,7 +314,7 @@ def analyse(
         rows.append(
             {
                 "session_id": session_id,
-                "agent": path.stem if is_subagent else None,
+                "agent": agent,
                 "sidechain": is_subagent,
                 "T": t,
                 "C0": c0,
@@ -330,10 +328,11 @@ def analyse(
     created_total = sum(c for c, _ in events)
     uncached_total = totals["uncached_input_tokens"]
     rows.sort(key=lambda r: (r["session_id"], r["agent"] or ""))
+    counted = counters or Counters()
     return {
         "transcripts_read": read,
-        "malformed_lines": counters.malformed,
-        "undated_records": counters.undated,
+        "malformed_lines": counted.malformed,
+        "undated_records": counted.undated,
         "totals": totals,
         "by_side": sides,
         "by_model": dict(sorted(models.items())),
@@ -562,7 +561,9 @@ def main() -> None:
         print(f"[FAIL] no transcript directory at {projects}")
         sys.exit(1)
 
-    body = analyse(discover(projects), args.since, until)
+    counters = Counters()
+    groups = ClaudeSource(home).turn_groups(args.since, until, counters)
+    body = analyse(groups, args.since, until, counters)
     if body["totals"]["turns"] == 0:
         print(
             f"[WARN] read {body['transcripts_read']} transcript(s), found 0 assistant "
