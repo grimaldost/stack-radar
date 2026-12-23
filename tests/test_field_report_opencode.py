@@ -17,7 +17,7 @@ import pytest
 from conftest import REPO, Radar, bash, note, tool_result
 from opencode_fixture import PLANTED, T0, OpencodeStore, execute, inner, tool, usage
 
-from stack_radar.field_report import Matchers, unseen_matchers
+from stack_radar.field_report import Matchers, could_meet, unseen_matchers
 
 DAY = 86_400_000
 SINCE, UNTIL = "2026-12-10", "2026-12-31"
@@ -608,7 +608,7 @@ def test_a_list_that_was_never_written_settles_nothing(radar, store, seen):
     session(store, "ses_b", *[tool("grep")] * seen)
     doc = report(radar)
     [finding] = said(doc, "[WARN] widget: 1 `execute` call(s)")
-    assert "are not known" in finding
+    assert "are not known" in finding and "for example" in finding
     [finding] = said(doc, "zero measured use")
     assert CANNOT_TELL_USE in finding
     assert [c for c in CONCLUSIONS if c in finding] == []
@@ -623,6 +623,109 @@ def test_a_list_that_was_never_written_settles_nothing(radar, store, seen):
     assert (unknown in before_findings) == (not seen)
     if not seen:
         assert NEVER_AROSE not in before_findings
+
+
+@pytest.mark.parametrize("kind", ["command", "skill"])
+def test_a_lost_list_hides_no_command_and_no_skill(radar, store, kind):
+    """The code inside `execute` reaches neither the shell nor a skill."""
+    uses = f'match_{kind} = ["make"]\nopportunity_match_command = ["git"]'
+    radar.tool("widget", pilot(f'{uses}\nexposed = ["make"]'))
+    killed(store, "ses_a")
+    session(store, "ses_b", tool("shell", input={"command": "git log"}))
+    doc = report(radar)
+    assert said(doc, "`execute` call(s)") == []
+    [finding] = said(doc, "zero measured use")
+    assert "it is the finding" in finding and "reading (1) is settled" in finding
+    assert doc["metrics"]["taken_ratio"] == 0.0
+    assert doc["metrics"]["exposure"]["unused"] == ["make"]
+    assert set(verdicts(doc).values()) == {"NOT met"}
+
+
+def test_a_lost_list_can_hide_an_occasion_of_a_command(radar, store):
+    radar.tool("widget", entry('match_command = ["make"]\nopportunity_match = ["w_*"]'))
+    killed(store, "ses_a")
+    doc = report(radar)
+    assert len(said(doc, "[WARN] widget: 1 `execute` call(s)")) == 1
+    [finding] = said(doc, "zero measured use")
+    assert "it is the finding" in finding  # the use would have been seen
+    assert "cannot tell whether an occasion arose" in finding and NEVER_AROSE not in finding
+
+
+def test_a_few_uses_beside_a_lost_list_are_not_called_rare(radar, store):
+    """The only occasion is in the very session whose list is lost."""
+    radar.tool("widget", entry('match = ["w_*"]\nopportunity_match = ["grep"]'))
+    killed(store, "ses_lost")
+    store.assistant("ses_lost", 6, tool("grep"))
+    session(store, "ses_used", execute(inner("w.search")))
+    for i in range(28):
+        session(store, f"ses_{i}", tool("read"))
+    doc = report(radar)
+    m = doc["metrics"]
+    assert (m["sessions_in_window"], m["sessions_with_use"], m["opportunity_sessions"]) == (
+        30,
+        1,
+        1,
+    )
+    assert m["taken_ratio"] is None and m["sessions_with_use_among_opportunity"] is None
+    assert said(doc, "thin opportunity surface") == []
+    assert "| of those, sessions that used the tool | n/a |" in written(radar)["md"]
+    # The same store without the lost list is judged as before.
+    store.db.execute("DELETE FROM session_message WHERE session_id = 'ses_lost' AND seq = 5")
+    doc = report(radar)
+    assert doc["metrics"]["taken_ratio"] == 0.0
+    assert len(said(doc, "thin opportunity surface")) == 1
+
+
+@pytest.mark.parametrize(
+    ("glob", "browser", "opencode"),
+    [
+        ("browser_*", True, False),
+        ("browser_navigate", True, False),
+        ("*", True, True),
+        ("*_search", True, True),
+        ("b*", True, False),
+        ("[a-c]rowser_x", True, False),
+        ("open*", False, True),
+        ("browser", False, False),
+        ("browsers_*", False, False),
+        ("widget_*", False, False),
+        ("mcp__browser__*", False, False),
+    ],
+)
+def test_which_globs_can_meet_a_name_of_opencodes_namespaces(glob, browser, opencode):
+    assert (could_meet(glob, "browser_"), could_meet(glob, "opencode_")) == (browser, opencode)
+
+
+def test_a_server_with_the_name_of_an_opencode_namespace_is_warned_about(radar, store):
+    radar.tool("widget", pilot('match = ["browser_*"]\nexposed = ["mcp__browser__navigate"]'))
+    calls = [inner("browser.navigate"), inner("browser.click"), inner("opencode.models")]
+    session(store, "ses_a", execute(*calls))
+    session(store, "ses_before", execute(*calls), at=T0 - 20 * DAY)
+    doc = report(radar)
+    [warning] = said(doc, "[WARN] widget: 2 call(s)")
+    assert "`browser`" in warning and "`opencode`" not in warning
+    assert "not told from opencode's own tools" in warning
+    [finding] = said(doc, "zero measured use")
+    assert CANNOT_TELL_USE in finding and [c for c in CONCLUSIONS if c in finding] == []
+    assert doc["metrics"]["exposure"]["unused"] is None and verdicts(doc) == NOT_KNOWN
+
+
+def test_an_entry_no_opencode_namespace_can_meet_is_not_warned_about_them(radar, store):
+    radar.tool("widget", entry('match = ["widget_*"]\nexposed = ["mcp__widget__search"]'))
+    session(store, "ses_a", execute(inner("browser.navigate"), inner("opencode.models")))
+    doc = report(radar)
+    assert said(doc, "not told from") == []
+    assert doc["metrics"]["exposure"]["unused"] == ["search"]
+    assert len(said(doc, "it is the finding")) == 1
+
+
+def test_a_note_that_settles_nothing_does_not_call_the_zero_a_finding(radar, store):
+    killed(store, "ses_a")
+    for uses in ('match = ["w_*"]', 'match = ["mcp__w__*"]'):
+        radar.tool("widget", entry(uses))
+        [finding] = said(report(radar), "zero measured use")
+        assert "the finding" not in finding and "none invoked" not in finding
+        assert finding.startswith("[NOTE] widget: zero measured use that settles nothing")
 
 
 def test_uses_that_were_seen_beside_a_lost_list_are_a_floor(radar, store):
@@ -993,7 +1096,7 @@ def test_all_writes_the_reports_each_entry_gets_alone(radar, store):
     facts = ("store_versions", "sessions_in_progress", "fork_copies_skipped")
     assert [shared["widget"]["source"][f] for f in facts] == [["2.2.4", "2.2.5"], 2, 1]
     lost = {t: len(said(doc, "`execute` call(s)")) for t, doc in shared.items()}
-    assert lost == {"alpha": 1, "beta": 0, "widget": 1}
+    assert lost == {"alpha": 0, "beta": 0, "widget": 1}
     assert [shared["beta"]["source"][f] for f in facts] == [["2.2.4"], 1, 0]
     for name, stem in stems.items():
         assert radar.run(name, "--source", "opencode", "--until", UNTIL).returncode == 0

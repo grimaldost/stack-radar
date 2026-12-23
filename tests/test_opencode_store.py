@@ -1159,6 +1159,12 @@ def test_which_inner_names_are_a_servers_tool(store, name, called):
         {"tool": f"{PLANTED}.two.dots", "status": "completed"},
         {"tool": f".{PLANTED}", "status": "completed"},
         {"tool": f"{PLANTED}.", "status": "completed"},
+        {"tool": f"widget.{PLANTED} secret", "status": "completed"},
+        {"tool": f"{PLANTED}:x.search", "status": "completed"},
+        {"tool": f"widget.{PLANTED}\n", "status": "completed"},
+        {"tool": f"widget.{PLANTED}\u00e9", "status": "completed"},
+        {"tool": f"browser.{PLANTED} secret", "status": "completed"},
+        {"tool": f"{PLANTED} secret", "status": "completed"},
     ],
 )
 def test_an_inner_entry_that_names_no_tool_is_counted_and_not_shown(store, entry):
@@ -1176,6 +1182,16 @@ def test_an_inner_call_of_an_unknown_status_is_counted_as_one(store):
     snapshot = open_store(store.path)
     call = snapshot.calls["ses_a"][1]
     assert (call.resolved, call.is_error, snapshot.unknown_shapes) == (True, False, 1)
+
+
+def test_the_calls_in_opencodes_own_namespaces_are_kept_as_a_count_of_each(store):
+    """A server can have the name of one, and its calls are then among them."""
+    store.session("ses_a")
+    names = ["browser.navigate", "browser.tabs.list", "opencode.models", "search", "w.browser"]
+    store.assistant("ses_a", 1, execute(*(inner(name) for name in names)), tool("shell"))
+    outer, _, shell = open_store(store.path).calls["ses_a"]
+    assert outer.own_namespaces == ("browser", "browser", "opencode")
+    assert shell.own_namespaces == ()
 
 
 def test_what_an_inner_call_was_given_is_not_kept(store):

@@ -38,7 +38,7 @@ import re
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import Any, NamedTuple, TypeGuard
@@ -416,6 +416,9 @@ class StoreCall:
     # An `execute` call without the list of the calls its code made. They are not known, and
     # are lost for good when the process was killed.
     unlisted: bool = False
+    # Of the calls an `execute` call's code made, the namespace of each that is in one of
+    # opencode's own. A server can have the same name, and its calls are then among them.
+    own_namespaces: tuple[str, ...] = ()
 
 
 class Migrations(NamedTuple):
@@ -464,7 +467,9 @@ _SHELL = "shell"
 _EXECUTE = "execute"
 # What that code can call of opencode's own, as `<namespace>.<name>`. Its other functions
 # have no dot in their names.
-_OWN_NAMESPACES = ("opencode.", "browser.")
+OWN_NAMESPACES = ("browser", "opencode")
+# Every other character opencode writes as `_`. The tool of a server has one dot.
+_INNER_NAME = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
 # The last seven hold no call and no tokens.
 _MESSAGE_TYPES = frozenset(
     {
@@ -839,9 +844,11 @@ def _calls(data: dict[str, Any], row_at: dt.datetime | None, tally: _Tally) -> l
         kind = _dict(item).get("type")
         if kind == "tool" and isinstance(item.get("name"), str):
             call = _call(item, row_at, tally)
-            found.append(call)
             if call.name == _EXECUTE:
-                found.extend(_inner_calls(item, call, tally))
+                inner, own = _inner_calls(item, call, tally)
+                found += [replace(call, own_namespaces=tuple(own)), *inner]
+            else:
+                found.append(call)
         elif kind not in ("text", "reasoning"):
             tally.unknown_shapes += 1
     return found
@@ -878,20 +885,30 @@ def _tool_calls(item: dict[str, Any]) -> list[Any] | None:
     return listed if isinstance(listed, list) else None
 
 
-def _inner_calls(item: dict[str, Any], outer: StoreCall, tally: _Tally) -> list[StoreCall]:
+def _inner_calls(
+    item: dict[str, Any], outer: StoreCall, tally: _Tally
+) -> tuple[list[StoreCall], list[str]]:
     """The calls of MCP tools that the code of an `execute` call made, in the order they
-    started, each under the name `<server>_<tool>` that a direct call of the tool has.
+    started, each under the name `<server>_<tool>` that a direct call of the tool has; and
+    the namespaces of its calls in opencode's own.
 
     opencode writes the list when the step ends, with a name and a status for each and no
     time. What the code called of opencode's own is no call of a tool that anyone declares.
     """
-    found = []
+    found: list[StoreCall] = []
+    own: list[str] = []
     for entry in _tool_calls(item) or []:
         name = _dict(entry).get("tool")
-        if isinstance(name, str) and ("." not in name or name.startswith(_OWN_NAMESPACES)):
+        if not isinstance(name, str) or not _INNER_NAME.fullmatch(name):
+            tally.unknown_shapes += 1
             continue
-        server, *tool = name.split(".") if isinstance(name, str) else ("",)
-        if not (server and len(tool) == 1 and tool[0]):
+        server, *tool = name.split(".")
+        if not tool:
+            continue
+        if server in OWN_NAMESPACES:
+            own.append(server)
+            continue
+        if len(tool) > 1:
             tally.unknown_shapes += 1
             continue
         status = entry.get("status")
@@ -906,7 +923,7 @@ def _inner_calls(item: dict[str, Any], outer: StoreCall, tally: _Tally) -> list[
                 latency_ms=None,
             )
         )
-    return found
+    return found, own
 
 
 def _fields(

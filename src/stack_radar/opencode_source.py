@@ -14,6 +14,8 @@ ids. And no file has a time of its own, so the counts about file times are alway
 from __future__ import annotations
 
 import datetime as dt
+from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -57,6 +59,7 @@ class OpencodeCensus:
     sessions_in_progress: int
     fork_copies_skipped: int  # rows
     unlisted_calls: int  # `execute` calls in the window without the list of what they called
+    own_namespace_calls: Mapping[str, int]  # what the others called there, by namespace
     findings: list[str]  # about the whole store
     transcripts_excluded_by_timestamp: int = 0
     dated_by_mtime: int = 0
@@ -113,6 +116,12 @@ class OpencodeSource:
     def census(self, since: dt.date, until: dt.date) -> OpencodeCensus:
         store = self._store
         scanned = self.overlapping(since, until)
+        in_window = [
+            call
+            for s in scanned
+            for call in store.calls[s.id]
+            if call.at is not None and since <= call.at.date() <= until
+        ]
         return OpencodeCensus(
             sessions={s.id for s in scanned if not s.subagent},
             scanned=scanned,
@@ -122,11 +131,8 @@ class OpencodeSource:
             store_versions=sorted({s.version for s in scanned}),
             sessions_in_progress=sum(s.in_progress for s in scanned),
             fork_copies_skipped=sum(store.fork_copies[s.id] for s in scanned),
-            unlisted_calls=sum(
-                call.unlisted and call.at is not None and since <= call.at.date() <= until
-                for s in scanned
-                for call in store.calls[s.id]
-            ),
+            unlisted_calls=sum(call.unlisted for call in in_window),
+            own_namespace_calls=Counter(name for call in in_window for name in call.own_namespaces),
             findings=self._findings(),
         )
 

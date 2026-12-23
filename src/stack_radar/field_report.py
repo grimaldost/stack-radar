@@ -212,6 +212,47 @@ def unseen_matchers(m: Matchers) -> list[str]:
     return m.tool
 
 
+def could_meet(glob: str, prefix: str) -> bool:
+    """Whether `glob` matches any name at all that begins with `prefix`: whether some first
+    part of it matches the prefix, since what is left of a glob always matches something."""
+    return any(fnmatch(prefix, glob[:i]) for i in range(len(glob) + 1))
+
+
+class Hidden(NamedTuple):
+    """The calls of a window that one matcher set could meet and an opencode store does not
+    show. Only its tool names can: the code inside `execute` reaches no shell and no skill."""
+
+    unlisted: int  # `execute` calls without the list of what they called
+    namespaces: dict[str, int]  # calls in opencode's own namespaces, where a server can be too
+
+    def __bool__(self) -> bool:
+        return bool(self.unlisted or self.namespaces)
+
+    def why(self) -> str:
+        """What is not known, as a clause."""
+        said = []
+        if self.unlisted:
+            said.append(f"the tools called inside {self.unlisted} `execute` call(s) are not known")
+        if self.namespaces:
+            names = " or ".join(f"`{n}`" for n in sorted(self.namespaces))
+            said.append(
+                f"{sum(self.namespaces.values())} call(s) made there are of a tool of {names}, "
+                "which can be opencode's own or a server's of that name"
+            )
+        return " and ".join(said)
+
+
+def hidden_from(m: Matchers, census: OpencodeCensus | None) -> Hidden:
+    if census is None or not m.tool:
+        return Hidden(0, {})
+    met = {
+        name: count
+        for name, count in census.own_namespace_calls.items()
+        if any(could_meet(g, f"{name}_") for g in m.tool)
+    }
+    return Hidden(census.unlisted_calls, met)
+
+
 # POSIX shells whose script operand is an identity. PowerShell, pwsh and cmd are out of scope.
 SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
 
@@ -1069,11 +1110,10 @@ def opportunity_section(d: dict) -> list[str]:
             "name of Claude Code's, which no opencode call carries, so this source cannot tell "
             "whether an occasion arose."
         )
-    elif d.get("_unlisted_calls"):
+    elif d.get("_hidden_occasions"):
         L.append(
-            "No opportunity tool was seen in the window, but the tools called inside "
-            f"{d['_unlisted_calls']} `execute` call(s) are not known, so this source cannot tell "
-            "whether an occasion arose."
+            f"No opportunity tool was seen in the window, but {d['_hidden_occasions']}, so this "
+            "source cannot tell whether an occasion arose."
         )
     else:
         L.append(
@@ -1898,12 +1938,15 @@ def finish_tool(
         i.pop("_ts", None)
     for i in chances_in_window:
         i.pop("_ts", None)
-    # What an opencode store may not show: a use no matcher could meet there, and the tools
-    # called inside an `execute` call whose list is lost. With either, a tool that was not seen
-    # is not known to be unused, and a zero is no measurement.
+    # What an opencode store may not show: a use no matcher could meet there, and calls made
+    # inside `execute`. With either, a tool that was not seen is not known to be unused, and a
+    # zero is no measurement.
     unseen_use = bool(opencode and not in_window and unseen_matchers(plan.use))
-    unlisted = opencode.unlisted_calls if opencode else 0
-    zero_unknown = not in_window and bool(unseen_use or unlisted)
+    hidden_uses = hidden_from(plan.use, opencode)
+    hidden_occasions = hidden_from(opportunity, opencode)
+    zero_unknown = not in_window and bool(unseen_use or hidden_uses)
+    # Whether an occasion was taken: 0, or a ratio of 0.0, would say that it was not.
+    taken_unknown = bool(unseen_use or hidden_uses or hidden_occasions)
     # The scan's wall clock plus this entry's own work up to here. After a shared pass
     # the scan's share is the whole window's pass, so the reports of one --all command
     # carry about the same figure.
@@ -1964,7 +2007,7 @@ def finish_tool(
         "used": sorted(used_leaves),
         "unused": (
             None
-            if unseen_use or unlisted
+            if unseen_use or hidden_uses
             else sorted(declared_leaves - used_leaves)
             if declared
             else []
@@ -2041,13 +2084,11 @@ def finish_tool(
         # not, and collapsing the two is how a zero comes to read as evidence.
         "opportunity_sessions": len(opportunity_sessions) if opportunity.declared() else None,
         "sessions_with_use_among_opportunity": (
-            # Whether an occasion was taken is not known: 0, or a ratio of 0.0, would say
-            # that it was not.
-            len(took_it) if opportunity.declared() and not zero_unknown else None
+            len(took_it) if opportunity.declared() and not taken_unknown else None
         ),
         "taken_ratio": (
             round(len(took_it) / len(opportunity_sessions), 3)
-            if opportunity_sessions and not zero_unknown
+            if opportunity_sessions and not taken_unknown
             else None
         ),
         "opportunity_invocations": len(chances_in_window) if opportunity.declared() else None,
@@ -2129,7 +2170,7 @@ def finish_tool(
                 verdict, detail = "unevaluated", f"no data for {metric}"
             elif (got >= want) if op == "ge" else (got <= want):
                 verdict, detail = "met", f"{metric}={got} vs {key}={want}"
-            elif op == "ge" and (unseen_use or unlisted):
+            elif op == "ge" and (unseen_use or hidden_uses):
                 verdict = "unevaluated"
                 detail = f"{metric} is not known: {got} seen, and this source cannot show the rest"
             else:
@@ -2154,7 +2195,10 @@ def finish_tool(
         # reached for it. A ring is not moved on a zero whose cause is
         # unknown, so the reading the report omits is the reading nobody argues about.
         parts = [
-            f"[NOTE] {name}: zero measured use - {len(sessions_in_window)} sessions in "
+            f"[NOTE] {name}: zero measured use that settles nothing - no matching call was seen "
+            f"in the {len(sessions_in_window)} sessions of the window."
+            if zero_unknown
+            else f"[NOTE] {name}: zero measured use - {len(sessions_in_window)} sessions in "
             "the window, none invoked a matching tool. Not an error: it is the finding. "
             "It has three readings and these counts separate none of them on their own - "
             "(1) the work never called for it, (2) it was not mounted or reachable, "
@@ -2171,8 +2215,8 @@ def finish_tool(
             )
         elif zero_unknown:
             parts.append(
-                f"The tools called inside {unlisted} `execute` call(s) are not known, so this "
-                "source cannot tell whether the tool was used, and every reading stays open."
+                f"But {hidden_uses.why()}, so this source cannot tell whether the tool was used, "
+                "and every reading stays open."
             )
         if zero_unknown and also_runs_in:
             parts.append(
@@ -2190,10 +2234,10 @@ def finish_tool(
                 "opencode call carries, so this source cannot tell whether an occasion arose, and "
                 "reading (1) stays open."
             )
-        elif opportunity.declared() and unlisted and not opportunity_sessions:
+        elif hidden_occasions and not opportunity_sessions:
             parts.append(
-                "None of the entry's opportunity matchers met a call either, and for the same "
-                "reason this source cannot tell whether an occasion arose."
+                "None of the entry's opportunity matchers met a call, but "
+                f"{hidden_occasions.why()}, so this source cannot tell whether an occasion arose."
             )
         elif opportunity.declared() and zero_unknown:
             parts.append(
@@ -2230,7 +2274,7 @@ def finish_tool(
                     f"{', '.join(also_runs_in)} - surfaces no transcript records. Read "
                     "the ratio as reach-frequency, not as adoption."
                 )
-            else:
+            elif not hidden_uses:
                 findings.append(
                     f"[FLAG] {name}: thin opportunity surface - {rate}; "
                     "an effect this rare cannot pay for its context cost"
@@ -2304,12 +2348,19 @@ def finish_tool(
                 "progress when the store was read, or had their process killed, which looks "
                 "the same; what they do later is not counted"
             )
-        if unlisted:
+        if unlisted := max(hidden_uses.unlisted, hidden_occasions.unlisted):
             findings.append(
                 f"[WARN] {name}: {unlisted} `execute` call(s) in the window have no list of the "
-                "tools called inside them (the process was killed, or the call was still running "
-                "when the store was read); those tools are not known, and the counts here are "
-                "without them"
+                "tools called inside them (for example because the process was killed, or because "
+                "the call was still running when the store was read); those tools are not known, "
+                "and the counts here are without them"
+            )
+        if namespaces := {**hidden_uses.namespaces, **hidden_occasions.namespaces}:
+            names = " or ".join(f"`{n}`" for n in sorted(namespaces))
+            findings.append(
+                f"[WARN] {name}: {sum(namespaces.values())} call(s) made inside `execute` are of a "
+                f"tool of {names}; an MCP server of that name is not told from opencode's own tools, "
+                "so they are not counted, and what was not seen here is not known to be unused"
             )
         findings.extend(opencode.findings)
 
@@ -2486,7 +2537,7 @@ def finish_tool(
     # LF on every OS, like every tracked file the engine writes: CRLF would show each
     # report as modified on Windows until it is staged.
     written = {
-        md_path: _redact(render_md({**shown, "_unlisted_calls": unlisted})),
+        md_path: _redact(render_md({**shown, "_hidden_occasions": hidden_occasions.why()})),
         json_path: _redact(json.dumps(doc, indent=2) + "\n"),
     }
     if inside_root is not None:

@@ -438,7 +438,7 @@ these differences:
 | `metrics.transcripts_excluded_by_timestamp`, `metrics.sessions_dated_by_mtime` | always 0: opencode stores no file times |
 | `metrics.replayed_dropped` | matching calls in a fork's copies of its source's rows |
 | `metrics.slugs[].slug` | the main session's working folder, spelled as Claude Code spells one |
-| `metrics.taken_ratio`, `metrics.sessions_with_use_among_opportunity` | `null` when the report's zero is not known (below) |
+| `metrics.taken_ratio`, `metrics.sessions_with_use_among_opportunity` | `null` when what was not seen is not known (below) |
 | `metrics.exposure` | a used name counts as the longest declared leaf it ends in, since `<server>_<tool>` does not show where the server's name ends; `unused` is `null` when what was not seen is not known (below) |
 | `checks` | a `min_sessions_with_use` or `min_invocations` that the counts do not reach is `unevaluated`, not `NOT met`, when what was not seen is not known (below) |
 | `findings` | worded for a store. A `[NOTE]` when the oldest session starts after `--since` stands where the retention warning does; there is no prescan warning; the sessions in progress and what the reader could not count are said |
@@ -465,13 +465,21 @@ these differences:
 
 `read_at`, like `generated_at`, differs between two runs over the same store.
 
-**When a zero is not known.** Two things keep an opencode store from showing a use. All the
-entry's use matchers can be in Claude Code's spelling, as above. And an `execute` call of the
-window can be without the list of what its code called: opencode writes the list when the call
-ends, so one that is still running has none yet, and one whose process was killed never will. A
-`[WARN]` counts those calls. In both cases a zero settles nothing, so the report draws no
-reading from it, lists no tool as never used and calls no threshold unmet. The same is said of
-an occasion that none of the opportunity matchers could have shown.
+**When a zero is not known.** Three things keep an opencode store from showing a use:
+
+- All the entry's use matchers are in Claude Code's spelling, as above.
+- An `execute` call of the window is without the list of what its code called. opencode writes
+  the list when the call ends, so one that is still running has none yet, and one whose process
+  was killed never will. A `[WARN]` counts these calls.
+- The code called tools of opencode's own namespaces, `browser` or `opencode`, and a `match`
+  glob of the entry can meet a name that begins with one. An MCP server of the same name is not
+  told from them, so a `[WARN]` counts these calls, which are not in the report's other counts.
+
+A zero then settles nothing: the report draws no reading from it, lists no tool as never used,
+calls no threshold unmet and gives no taken ratio. With `execute` calls of either kind that
+holds beside some use too, and a use that looks rare is not flagged. They concern only an entry
+with a `match` glob, since the code inside `execute` reaches no shell and no skill. The same
+care is taken with an occasion and the opportunity matchers.
 
 **What it does not see:**
 
@@ -483,7 +491,8 @@ an occasion that none of the opportunity matchers could have shown.
 - An inner call is an attempt: opencode lists one that it refused, for a wrong argument, or
   that the code did not wait for, with the errors. What the code calls of opencode's own
   (`search`, `fetch`, `opencode.*`, `browser.*`) is not counted, and the tools of an MCP server
-  that is itself named `opencode` or `browser` are not told from those.
+  that is itself named `opencode` or `browser` are not told from those; the report says when
+  that can matter to an entry.
 - opencode writes any character of a server's or a tool's name other than an ASCII letter, a
   digit, `_` and `-` as `_`, so two names can become one. In `<server>_<tool>` nothing says
   where the server's name ends: `widget_x_search` can be `search` of `widget_x` or `x_search`
