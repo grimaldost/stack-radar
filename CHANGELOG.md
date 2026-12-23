@@ -12,6 +12,28 @@ the field report or the gate's exit code sees.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
+Released as a minor and not patch, because a reader can see new things: a variant of the field
+report, the flags `--source` and `--opencode-db` on `radar field` and `radar economics`, and a new
+profile key, `[paths].opencode_db`, that both read. Not as a major, because no key or value of a
+report on Claude Code changes, the `[telemetry]` keys are the same, the gate's rules and exit codes
+are untouched and no flag is removed; two shortened spellings stop working (see *Changed*).
+
+What a consumer of the reports meets, all of it only with `--source opencode`:
+
+- The field report is written under `field/<tool>/opencode/`, apart from the Claude Code reports,
+  with a `source` object and a `claude_home` of `null`. Some `scan` keys count sessions where they
+  count files.
+- Where the store cannot show a use, `taken_ratio`, `sessions_with_use_among_opportunity` or
+  `exposure.unused` is `null`, and a `min_` threshold that is not reached reads `unevaluated`.
+- The economics document has a `source` object too, and its `undated_records` is `null` when the
+  store holds a value of a shape the engine does not know.
+
+One cost of a minor release: `radar init` writes `requires_framework` as
+`>=X.Y.Z,<X.(Y+1).0`, so a catalogue created by 0.5.x carries the ceiling `<0.6.0`, and this engine
+refuses it, naming the range and exiting 2, until that ceiling is raised, for example to `<0.7.0`.
+
 ### Added
 
 - `radar field --source opencode` makes the field report from the session store of opencode
@@ -35,6 +57,13 @@ the field report or the gate's exit code sees.
   `notes` say what the store leaves unknown, and which figures are of whole sessions and not of
   the window. The store and the folders of the sessions are not named. See *Token economics of opencode's sessions* in
   `docs/concepts.md`. The Claude Code output does not change.
+
+### Changed
+
+- `radar field` and `radar economics` no longer take `--s` as short for `--since`, and `radar field`
+  no longer takes `--o` as short for `--out-dir`: beside the new flags each is ambiguous, and the
+  command exits 2 naming both readings. The full names work as before, as do `--si` and `--ou`.
+  Not consumer-affecting: no report changes.
 
 ## [0.5.1] - 2026-12-06
 
