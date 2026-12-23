@@ -1,4 +1,4 @@
-"""opencode's sessions, as `radar field` asks for them.
+"""opencode's sessions, as `radar field` and `radar economics` ask for them.
 
 `OpencodeSource` answers from one reading of the session store (`opencode_store`), made
 when it is built: every window and every entry of a command is counted at one instant, and
@@ -15,18 +15,27 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .opencode_store import StoreCall, StoreSession, open_store
-from .sources import Census, SourceInfo, Vocabulary
+from .sources import Census, SourceInfo, TurnGroup, Vocabulary
 
 if TYPE_CHECKING:
+    from .economics import Counters
     from .field_report import Plan
 
 READER = "opencode-store/1"
+# The classes a turn's `fields` has. Its output has the thinking in it.
+TOKEN_CLASSES = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+    "thinking_tokens",
+)
 OPENCODE = Vocabulary(("shell",), ("command",), "skill", ("id",))
 # The tools opencode 2.2.5 has of its own. An MCP tool is `<server>_<tool>` beside them.
 TOOLS = (
@@ -161,6 +170,49 @@ class OpencodeSource:
             p.n_parsed = census.n_scanned
             p.malformed = self._store.malformed_assistant
 
+    def turn_groups(
+        self, since: dt.date, until: dt.date, counters: Counters
+    ) -> Iterator[TurnGroup]:
+        """One group for each session `census` reads. A malformed row has no session's window
+        to be in, so the count of them is of the whole store, as `scan` gives it."""
+        counters.malformed += self._store.malformed_assistant
+        for s in self.overlapping(since, until):
+            yield TurnGroup(
+                s.root, s.id if s.subagent else None, s.subagent, self._store.turns[s.id]
+            )
+
+    def economics_block(self, census: OpencodeCensus) -> dict[str, Any]:
+        """What a report on turns says of the store, which it does not name.
+
+        The tokens of the compactions, and those that a session's own total holds beyond its
+        rows, are of whole sessions: the store does not say when the second were used.
+        """
+        store, extra = self._store, self.info().extra or {}
+        compactions = [store.compaction[s.id] for s in census.scanned]
+        return {
+            "kind": "opencode",
+            "reader": READER,
+            "read_at": extra["read_at"],
+            "store_versions": census.store_versions,
+            "migrations": extra["migrations"],
+            "fork_copies_skipped": census.fork_copies_skipped,
+            "compaction": {
+                "rows": sum(c.rows for c in compactions),
+                **_sums(c.fields for c in compactions),
+            },
+            "unattributed": _sums(store.unattributed[s.id] for s in census.scanned),
+        }
+
+    @property
+    def knows_every_shape(self) -> bool:
+        """Whether the reader met no value of a shape it does not know."""
+        return not self._store.unknown_shapes
+
+    def findings_without_place(self, census: OpencodeCensus) -> list[str]:
+        """The findings of a census, for a report that names no path."""
+        placed = f"the opencode store at {self.db}"
+        return [f.replace(placed, "the opencode store") for f in census.findings]
+
     def _offer(self, call: StoreCall, s: StoreSession, plans: list[Plan], *, copied: bool) -> None:
         """Give each plan the call if one of its matchers takes it, as a use and as an
         opportunity. A copy is no use and no opportunity: its source's session has both."""
@@ -186,6 +238,15 @@ class OpencodeSource:
             chance = matched_name(block, call.name, p.opportunity, OPENCODE)
             if chance is not None and not copied:
                 p.chances.append({"tool": chance, **found})
+
+
+def _sums(blocks: Iterable[dict[str, int]]) -> dict[str, int]:
+    """Tokens by class, over blocks that each have every class."""
+    sums = dict.fromkeys(TOKEN_CLASSES, 0)
+    for block in blocks:
+        for name in sums:
+            sums[name] += block[name]
+    return sums
 
 
 def source_block(

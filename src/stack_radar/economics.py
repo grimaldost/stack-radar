@@ -38,6 +38,13 @@ WRITES NOTHING, and its outputs name no project, no path, no message content and
 input: a transcript is identified only by its session id and, for a sidechain, its file
 stem. The Markdown goes to stdout by default; `--json` prints one document instead.
 
+A SECOND SOURCE. With `--source opencode` the turns are those of an opencode session store:
+an assistant row with tokens, a fork's copies left out. The document has a `source` object
+beside the same keys, and some tokens in it that belong to no turn: those of compactions,
+and those a session's total holds beyond its rows. The store has no time to live, and it has
+a 0 where a provider reported nothing; what that leaves unknown is said, as is whatever the
+reader could not count: in the Markdown, and beside a `--json` document on stderr.
+
 THE HONEST ZERO. A window in which no assistant message carries usage prints one `[WARN]`
 line naming how many transcripts were read and exits 1: a table of zeros there would
 read exactly like a measurement of sessions that cost nothing.
@@ -50,10 +57,12 @@ import datetime as dt
 import json
 import statistics
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from .field_report import crossed_flags, opencode_source
+from .opencode_source import OpencodeCensus
 from .radar_lib import (
     begin_command,
     default_environment,
@@ -61,7 +70,8 @@ from .radar_lib import (
     load_environment,
     reports_profile_errors,
 )
-from .sources import ClaudeSource, TurnGroup
+from .render import md_text
+from .sources import ClaudeSource, TranscriptSource, TurnGroup
 
 SCHEMA_VERSION = 1
 
@@ -377,7 +387,116 @@ def _share(num: int, den: int) -> str:
     return f"{num:,}/{den:,} ({100.0 * num / den:.1f}%)" if den else f"{num:,}/0 (n/a)"
 
 
-def render_md(doc: dict[str, Any]) -> str:
+def _all_tokens(t: dict[str, int]) -> int:
+    return sum(t[key] for key in FIELDS)
+
+
+def opencode_notes(doc: dict[str, Any], census: OpencodeCensus) -> list[str]:
+    """What an opencode store leaves unknown in this report, one line each."""
+    said = []
+    if n := census.sessions_in_progress:
+        said.append(
+            f"[NOTE] {n} of the sessions read {'was' if n == 1 else 'were'} in progress, or had "
+            "the process killed, which looks the same: the tokens of a step that has not ended "
+            "are not in the store"
+        )
+    if not doc["totals"]["turns"]:
+        beside, rest = doc["source"]["compaction"], doc["source"]["unattributed"]
+        if beside["rows"] or any(rest.values()):
+            said.append(
+                f"[NOTE] the sessions read hold {beside['rows']} compaction row(s) with "
+                f"{_all_tokens(beside):,} tokens, and {_all_tokens(rest):,} tokens of no row, "
+                "used inside the window or not"
+            )
+    elif not doc["ttl"]["turns_with_creation"]:
+        said.append(
+            "[NOTE] no turn in the window has a cache write; opencode stores 0 where a provider "
+            "reports none, so neither the 0 of cache creation nor the 0 of re-creation events is "
+            "a measurement"
+        )
+    return said
+
+
+def _opencode_head(doc: dict[str, Any], notes: Sequence[str]) -> list[str]:
+    src, undated = doc["source"], doc["undated_records"]
+    return [
+        f"- source: opencode's session store, as it was at {src['read_at']} "
+        f"({src['reader']}; {src['migrations']['count']} migrations); "
+        f"opencode versions {md_text(', '.join(src['store_versions']) or 'none')}",
+        f"- sessions read: {doc['transcripts_read']:,}; with a turn in the window: "
+        f"{doc['totals']['transcripts']:,}. Below, a transcript is one session, and a sidechain "
+        "is the session of a subagent",
+        f"- rows that forks had copied, not counted: {src['fork_copies_skipped']:,}",
+        f"- in the whole store: {doc['malformed_lines']:,} assistant rows that are no JSON "
+        "object, skipped; steps with tokens and no time, skipped: "
+        + ("not told from other unknown shapes" if undated is None else _n(undated)),
+        *(f"- {note}" for note in notes),
+    ]
+
+
+def _opencode_beside(src: dict[str, Any]) -> list[str]:
+    beside, rest = src["compaction"], src["unattributed"]
+    return [
+        "## Tokens of no turn",
+        "",
+        "In no other figure of this report, and given to no model. They are of the whole sessions "
+        "read, inside the window or not. A token of no row is one that a session's own total "
+        "holds beyond its rows: the call that writes its title, and whatever else opencode keeps "
+        "no row of.",
+        "",
+        "| class | in compactions | of no row |",
+        "|---|---:|---:|",
+        *(
+            f"| {name} | {_n(beside[key])} | {_n(rest[key])} |"
+            for name, key in (
+                ("output", "output_tokens"),
+                ("of which thinking", "thinking_tokens"),
+                ("input", "input_tokens"),
+                ("cache creation", "cache_creation_input_tokens"),
+                ("cache read", "cache_read_input_tokens"),
+            )
+        ),
+        "",
+        f"Compaction rows: {beside['rows']:,}.",
+        "",
+    ]
+
+
+_TURN = (
+    "- A turn is one assistant message, deduplicated by `message.id` within a "
+    "transcript: the largest value of each field, the earliest timestamp, the "
+    "message's own model.",
+)
+_OPENCODE_TURN = (
+    "- A turn is one step of the model that has tokens in the store and that the session made "
+    "itself: a step that a fork copied is its source's turn. One that the person stopped is a "
+    "turn when it has tokens. A step cut while the provider was answering has none, so the "
+    "totals are a floor. The model is `<provider>/<model>`, and the time is when the step began.",
+    "- opencode stores a session's output without its reasoning and its input without the cached "
+    "part. Here thinking is part of output, as for Claude Code. That was measured with one "
+    "provider, an OpenAI-compatible one: what another's cache and reasoning tokens mean was not. "
+    "A class that a provider does not report is stored as 0.",
+    "- opencode stores no time to live, so every cache creation is without a breakdown.",
+    "- C0 of a fork is the context it took from its source, not a cold start.",
+)
+
+
+def _recreation(rec: dict[str, Any], uncached_total: int) -> list[str]:
+    return [
+        f"- events: {_share(rec['events'], rec['eligible_turns'])} of the turns k >= 2",
+        f"- tokens re-created: {_n(rec['tokens'])}, "
+        f"{_share(rec['tokens'], uncached_total)} of uncached input",
+        f"- gap to the previous turn: median {_n(rec['gap_seconds_median'])} s, "
+        f"max {_n(rec['gap_seconds_max'])} s",
+        f"- events after a gap over {LONG_GAP_SECONDS} s: "
+        f"{_share(rec['gap_over_300s'], rec['events'])}",
+    ]
+
+
+def render_md(doc: dict[str, Any], notes: Sequence[str] = ()) -> str:
+    """The report as Markdown. `notes` are what an opencode source leaves unknown."""
+    src = doc.get("source")  # absent from a report on Claude Code
+    given = "--opencode-db" if src else "--claude-home"
     t = doc["totals"]
     turns, uncached_total = t["turns"], t["uncached_input_tokens"]
     all_tokens = uncached_total + t["cache_read_input_tokens"] + t["output_tokens"]
@@ -387,11 +506,18 @@ def render_md(doc: dict[str, Any]) -> str:
         "",
         f"> {DESCRIPTIVE_BANNER}",
         "",
-        f"- environment: {doc['environment'] or '(none, --claude-home given)'}",
-        f"- transcripts read: {doc['transcripts_read']:,}; with a turn in the window: "
-        f"{t['transcripts']:,}",
-        f"- malformed lines skipped: {doc['malformed_lines']:,}; assistant records without "
-        f"a timestamp skipped: {doc['undated_records']:,}",
+        f"- environment: {doc['environment'] or f'(none, {given} given)'}",
+    ]
+    if src:
+        L += _opencode_head(doc, notes)
+    else:
+        L += [
+            f"- transcripts read: {doc['transcripts_read']:,}; with a turn in the window: "
+            f"{t['transcripts']:,}",
+            f"- malformed lines skipped: {doc['malformed_lines']:,}; assistant records without "
+            f"a timestamp skipped: {doc['undated_records']:,}",
+        ]
+    L += [
         "",
         "## Totals by class",
         "",
@@ -414,6 +540,7 @@ def render_md(doc: dict[str, Any]) -> str:
         + "; ".join(f"{k} {_share(v, turns)}" for k, v in doc["missing_fields"].items())
         + ".",
         "",
+        *(_opencode_beside(src) if src else ()),
         "## Main session and sidechain",
         "",
         "| side | transcripts | turns | output | uncached input | cache read |",
@@ -463,14 +590,11 @@ def render_md(doc: dict[str, Any]) -> str:
         "",
         "## Cache re-creation",
         "",
-        f"- events: {_share(rec['events'], rec['eligible_turns'])} of the turns k >= 2",
-        f"- tokens re-created: {_n(rec['tokens'])}, "
-        f"{_share(rec['tokens'], uncached_total)} of uncached input",
-        f"- gap to the previous turn: median {_n(rec['gap_seconds_median'])} s, "
-        f"max {_n(rec['gap_seconds_max'])} s",
-        f"- events after a gap over {LONG_GAP_SECONDS} s: "
-        f"{_share(rec['gap_over_300s'], rec['events'])}",
     ]
+    if src and not ttl["turns_with_creation"]:
+        L.append("- events: not known, since no turn in the window has a cache write")
+    else:
+        L += _recreation(rec, uncached_total)
     d = doc["distribution"]
     L += [
         "",
@@ -502,16 +626,15 @@ def render_md(doc: dict[str, Any]) -> str:
         "",
         "## Definitions",
         "",
-        "- A turn is one assistant message, deduplicated by `message.id` within a "
-        "transcript: the largest value of each field, the earliest timestamp, the "
-        "message's own model.",
+        *(_OPENCODE_TURN if src else _TURN),
         "- context(k) = input + cache_creation + cache_read of turn k (the fields present).",
         "- Per transcript: T = turns; C0 = context(1); Cf = context(T); "
         "g = (Cf - C0) / (T - 1) when T >= 2.",
         "- Uncached input = input + cache_creation.",
         f"- A cache re-creation event is a turn k >= 2 whose cache_creation exceeds "
         f"{RECREATION_RATIO} x context(k - 1); its gap is the seconds since turn k - 1.",
-        "- The window is inclusive, by the UTC date of a turn's earliest timestamp.",
+        "- The window is inclusive, by the UTC date "
+        + ("a turn began." if src else "of a turn's earliest timestamp."),
     ]
     return "\n".join(L)
 
@@ -525,6 +648,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Descriptive token economics of the sessions in a window, read from "
         "the usage blocks of session transcripts. Writes nothing; tokens, not prices.",
     )
+    # `crossed_flags` asks after the flag of `radar field` that this verb does not have.
+    ap.set_defaults(reconcile=False)
     ap.add_argument("--since", required=True, type=_date, help="YYYY-MM-DD, inclusive")
     ap.add_argument("--until", type=_date, help="YYYY-MM-DD, inclusive; default today (UTC)")
     ap.add_argument(
@@ -532,7 +657,20 @@ def build_parser() -> argparse.ArgumentParser:
         type=environment_name,
         help="environment name (default: the top-level default_environment key of radar.toml)",
     )
+    ap.add_argument(
+        "--source",
+        choices=("claude", "opencode"),
+        default="claude",
+        help="whose sessions to read: Claude Code's transcripts (the default), or opencode's "
+        "session store",
+    )
     ap.add_argument("--claude-home", help="override the environment's [paths].claude_home")
+    ap.add_argument(
+        "--opencode-db",
+        metavar="FILE",
+        help="with --source opencode, override the environment's [paths].opencode_db, "
+        "opencode's session database",
+    )
     ap.add_argument(
         "--data-root",
         help="the radar data root, instead of searching upwards for radar.toml",
@@ -550,36 +688,56 @@ def main() -> None:
         ap.error(f"--until {until} is before --since {args.since}")
     # The banner goes to stderr, which is what keeps `--json` a parseable document.
     root = begin_command(args.data_root)
+    if refused := crossed_flags(args):
+        print(refused)
+        sys.exit(2)
     args.env = args.env or default_environment(root)
     env = load_environment(args.env)
-    if env is None and not args.claude_home:
-        print(f"[FAIL] no environment named {args.env!r} and no --claude-home")
-        sys.exit(1)
-    home = Path(args.claude_home or (env or {}).get("paths", {}).get("claude_home", ""))
-    projects = home / "projects"
-    if not projects.is_dir():
-        print(f"[FAIL] no transcript directory at {projects}")
-        sys.exit(1)
+    if args.source == "opencode":
+        opencode = opencode_source(args, env)
+        census = opencode.census(args.since, until)
+        extra = {"source": opencode.economics_block(census)}
+        notes = opencode.findings_without_place(census)
+        source: TranscriptSource = opencode
+    else:
+        census, extra, notes = None, {}, []
+        if env is None and not args.claude_home:
+            print(f"[FAIL] no environment named {args.env!r} and no --claude-home")
+            sys.exit(1)
+        home = Path(args.claude_home or (env or {}).get("paths", {}).get("claude_home", ""))
+        projects = home / "projects"
+        if not projects.is_dir():
+            print(f"[FAIL] no transcript directory at {projects}")
+            sys.exit(1)
+        source = ClaudeSource(home)
 
     counters = Counters()
-    groups = ClaudeSource(home).turn_groups(args.since, until, counters)
-    body = analyse(groups, args.since, until, counters)
-    if body["totals"]["turns"] == 0:
-        print(
-            f"[WARN] read {body['transcripts_read']} transcript(s), found 0 assistant "
-            f"messages with usage between {args.since} and {until}"
-        )
-        sys.exit(1)
-    doc = {
+    groups = source.turn_groups(args.since, until, counters)
+    doc: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "window": {"since": args.since.isoformat(), "until": until.isoformat()},
         "environment": args.env if env is not None else None,
-        **body,
+        **extra,
+        **analyse(groups, args.since, until, counters),
     }
+    if census is not None:
+        if not opencode.knows_every_shape:  # a step without a time is one of the unknown
+            doc["undated_records"] = None
+        notes += opencode_notes(doc, census)
+    empty = doc["totals"]["turns"] == 0
+    if args.json or empty:
+        for note in notes:  # stdout has no place for them
+            print(note, file=sys.stderr)
+    if empty:
+        print(
+            f"[WARN] read {doc['transcripts_read']} transcript(s), found 0 assistant "
+            f"messages with usage between {args.since} and {until}"
+        )
+        sys.exit(1)
     if args.json:
         print(json.dumps(doc, indent=2))
     else:
-        print(render_md(doc))
+        print(render_md(doc, notes))
 
 
 if __name__ == "__main__":
