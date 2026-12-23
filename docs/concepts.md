@@ -405,8 +405,8 @@ The entry's matchers are the same three, read from opencode's calls:
 The opencode spelling of an MCP tool goes in the entry's `match` list, beside the Claude Code
 one.
 
-**What is counted.** A session is in the window when the interval from its start to its own
-last message overlaps it, on UTC dates. Only main sessions are in the denominator. A
+**What is counted.** A session is in the window when the interval from its start to the last
+thing it did, its own last message, call or turn, overlaps it, on UTC dates. Only main sessions are in the denominator. A
 subagent has a session of its own: it is read when its own interval overlaps, and its calls
 are credited to the main session it descends from. A fork is a session from the moment it
 was made, and the calls it copied from its source are dropped and counted. A call that ended
@@ -449,9 +449,11 @@ these differences:
 - `unknown_shapes` counts values of a shape the engine does not know, and `anomalies` the
   subagents whose chain of parents breaks and the fork rows that may or may not be copies.
   Both are of the whole store, and a finding says each when it is not 0.
-- `claude_only_matchers` lists the entry's matchers when all of them are MCP names in Claude
-  Code's spelling (`mcp__...`), and is empty otherwise. Such an entry counts nothing here,
-  and a `[WARN]` says that its zero is not evidence.
+- `claude_only_matchers` lists the entry's use matchers when all of them are MCP names in
+  Claude Code's spelling (`mcp__...`), and its opportunity matchers when all of them are such
+  names or tools of Claude Code's own that opencode has no name for (`NotebookEdit`). It is
+  empty otherwise. A `[WARN]` for each kind says that its zero is not evidence, and the
+  report says that this source cannot tell whether an occasion arose.
 
 `read_at`, like `generated_at`, differs between two runs over the same store.
 
@@ -459,8 +461,9 @@ these differences:
 
 - An MCP tool is matched only by a glob in opencode's spelling. An entry whose matchers are
   all in Claude Code's measures nothing, and says so; one with only some of them so spelled
-  measures the rest without a word. The same holds for `opportunity_match`: a Claude Code
-  name there (`WebFetch`, `mcp__...`) never finds an occasion.
+  measures the rest without a word. The same holds for the opportunity matchers. Names are
+  matched as the operating system matches file names, so on Windows `WebFetch` finds
+  opencode's `webfetch`, and elsewhere it does not.
 - A skill the person invokes is not counted, only one the model loads. Slash commands and
   hooks are measured on neither harness.
 - `--reconcile` is refused: the invocation table is of Claude Code's transcripts.
@@ -476,8 +479,6 @@ these differences:
   `test`, `git diff`) Claude Code does not mark exit 1 as one, by the text of its program and
   not by a measurement, so the errors of a tool matched by such a command can read higher on
   opencode.
-- A session's interval ends where its last message starts. A call made after midnight, in a
-  last message begun before it, is missing from a window that opens on the new day.
 
 ## Discovery — what the sessions were shown
 

@@ -36,6 +36,7 @@ from typing import NamedTuple
 
 from .bootstrap import home_dir
 from .cmdscan import ATTACHED_REDIRECT, REDIRECT, normalise, resolve, tokenize
+from .opencode_source import TOOLS as OPENCODE_TOOLS
 from .opencode_source import OpencodeCensus, OpencodeSource, exposed_name, source_block
 from .opencode_store import StoreRefused
 from .paths import field_dir, write_error, write_inside
@@ -203,6 +204,20 @@ def claude_only_matchers(m: Matchers) -> list[str]:
     call of another harness carries such a name, so its count under them is always zero."""
     if m.skill or m.command or not all(g.startswith("mcp__") for g in m.tool):
         return []
+    return m.tool
+
+
+def unseen_occasions(m: Matchers) -> list[str]:
+    """The globs of the opportunity matchers `m` when no call in an opencode store can meet
+    any of them, else none. An occasion is often marked by one of Claude Code's own tools
+    (`NotebookEdit`), so its plain names count as well as its MCP ones, unless opencode has a
+    tool that the glob matches."""
+    if m.skill or m.command:
+        return []
+    for g in m.tool:
+        own_tool = re.fullmatch(r"[A-Z][A-Za-z]*", g)
+        if not (g.startswith("mcp__") or own_tool) or any(matches(n, [g]) for n in OPENCODE_TOOLS):
+            return []
     return m.tool
 
 
@@ -988,6 +1003,11 @@ def fmt_rate(num: int, den: int) -> str:
 def opportunity_section(d: dict) -> list[str]:
     """Opportunity vs use: the salience read-out, or the reason there isn't one."""
     m = d["metrics"]
+    occasions = Matchers(
+        d.get("opportunity_match") or [],
+        d.get("opportunity_match_skill") or [],
+        d.get("opportunity_match_command") or [],
+    )
     declared = (
         d.get("opportunity_match")
         or d.get("opportunity_match_skill")
@@ -1048,6 +1068,12 @@ def opportunity_section(d: dict) -> list[str]:
             f"| {md_code(t['tool'])} | {t['invocations']} | {t['sessions']} |"
             for t in m["opportunity_tools"]
         ]
+    elif d.get("source") and unseen_occasions(occasions):
+        L.append(
+            "No opportunity tool was seen in the window, and none could be: every matcher is a "
+            "name of Claude Code's, which no opencode call carries, so this source cannot tell "
+            "whether an occasion arose."
+        )
     else:
         L.append(
             "No opportunity tool was invoked in the window. Either the occasion never "
@@ -1074,7 +1100,8 @@ CLAUDE_CENSUS = (
 )
 OPENCODE_CENSUS = (
     "Denominator: a main session counts as in-window when the interval from its start to its "
-    "own last message overlaps the window, by the times opencode stored. A subagent has a "
+    "own last message, call or turn overlaps the window, by the times opencode stored. A "
+    "subagent has a "
     "session of its own: it is read when its own interval overlaps, its calls are credited to "
     "the main session it was started from, and it is never in the denominator. A fork counts "
     "as a session from the moment it was made, and the calls it copied are dropped. A session "
@@ -1445,7 +1472,8 @@ class Plan:
     # The raw-bytes prescan. Empty means no prescan: every transcript is streamed.
     byte_needles: list[bytes]
 
-    # On `--source opencode`, the matchers when every one of them is a Claude Code name.
+    # On `--source opencode`: the use matchers when no call there can meet any of them, and
+    # the opportunity matchers likewise.
     claude_only: list[str] = dataclasses.field(default_factory=list)
     index: Census | None = None
     seen_ids: set[str] = dataclasses.field(default_factory=set)
@@ -1755,6 +1783,14 @@ def prepare_tool(
             "opencode call carries; a zero here is not evidence - add the opencode spelling "
             "<server>_<tool> to [telemetry].match"
         )
+    unseen = unseen_occasions(opportunity) if opencode else []
+    if unseen:
+        findings.append(
+            f"[WARN] {name}: every opportunity matcher is a name of Claude Code's (such as "
+            "mcp__...), which no opencode call carries; finding no occasion here is not evidence "
+            "- add the opencode spelling, <server>_<tool> for an MCP tool, to "
+            "[telemetry].opportunity_match"
+        )
     # Prescan needles are a SUPERSET filter: a transcript is parsed only if its raw bytes
     # contain one. A command glob's needle is the executable name itself, which appears
     # inside input.command, so the same mechanism finds it.
@@ -1806,7 +1842,7 @@ def prepare_tool(
         until=until,
         needles=needles,
         byte_needles=byte_needles,
-        claude_only=claude_only,
+        claude_only=list(dict.fromkeys([*claude_only, *unseen])),
     )
 
 
@@ -2104,7 +2140,13 @@ def finish_tool(
                 f"{', '.join(also_runs_in)} - so reading (2) is already excluded and the "
                 "zero measures reach, not use."
             )
-        if opportunity.declared():
+        if opencode and unseen_occasions(opportunity) and not opportunity_sessions:
+            parts.append(
+                "The entry's opportunity matchers are all names of Claude Code's, which no "
+                "opencode call carries, so this source cannot tell whether an occasion arose, and "
+                "reading (1) stays open."
+            )
+        elif opportunity.declared():
             parts.append(
                 f"{len(opportunity_sessions)} session(s) had an opportunity by the "
                 f"entry's own opportunity matchers, {len(took_it)} took it - so reading "

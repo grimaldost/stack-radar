@@ -26,6 +26,24 @@ if TYPE_CHECKING:
 
 READER = "opencode-store/1"
 OPENCODE = Vocabulary(("shell",), ("command",), "skill", ("id",))
+# The tools opencode 2.2.5 has of its own. An MCP tool is `<server>_<tool>` beside them.
+TOOLS = (
+    "edit",
+    "execute",
+    "glob",
+    "grep",
+    "opencode_worktree_remove",
+    "patch",
+    "question",
+    "read",
+    "shell",
+    "skill",
+    "subagent",
+    "todowrite",
+    "webfetch",
+    "websearch",
+    "write",
+)
 
 
 @dataclass(frozen=True)
@@ -56,6 +74,7 @@ class OpencodeSource:
         self.db = db
         self._store = open_store(db)
         self._labels = {s.id: s.label for s in self._store.sessions}
+        self._ends = {s.id: self._end(s) for s in self._store.sessions}
 
     def info(self) -> SourceInfo:
         """`extra` is what holds whatever the window; the rest of a report's `source` is
@@ -74,9 +93,25 @@ class OpencodeSource:
             },
         )
 
+    def _end(self, s: StoreSession) -> dt.datetime:
+        """The last thing a session is known to have done. A call or a turn can come later
+        than the message that holds it began. What a fork copied is not the fork's doing."""
+        calls = [call.at for call in self._store.calls[s.id] if call.at]
+        turns = [turn["ts"] for turn in self._store.turns[s.id]]
+        return max([s.last, *calls, *turns])
+
+    def overlapping(self, since: dt.date, until: dt.date) -> list[StoreSession]:
+        """The sessions, main and subagents', whose own interval meets the window, by start.
+        Every report on a window reads these and no others."""
+        return [
+            s
+            for s in self._store.sessions
+            if s.first.date() <= until and self._ends[s.id].date() >= since
+        ]
+
     def census(self, since: dt.date, until: dt.date) -> OpencodeCensus:
         store = self._store
-        scanned = [s for s in store.sessions if s.first.date() <= until and s.last.date() >= since]
+        scanned = self.overlapping(since, until)
         return OpencodeCensus(
             sessions={s.id for s in scanned if not s.subagent},
             scanned=scanned,

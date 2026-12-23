@@ -9,12 +9,15 @@ a session gets into it. How a store is read is tests/test_opencode_store.py's.
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any
 
 import pytest
 from conftest import REPO, Radar, bash, note, tool_result
-from opencode_fixture import PLANTED, T0, OpencodeStore, tool
+from opencode_fixture import PLANTED, T0, OpencodeStore, tool, usage
+
+from stack_radar.field_report import Matchers, unseen_occasions
 
 DAY = 86_400_000
 SINCE, UNTIL = "2026-12-10", "2026-12-31"
@@ -39,7 +42,10 @@ def store(radar: Radar) -> OpencodeStore:
 
 
 def session(store: OpencodeStore, id: str, *calls: Any, at: int = T0, **values: Any) -> str:
-    """A session that starts at `at`, with one step that makes `calls` a second later."""
+    """A session that starts at `at`, with one step that makes `calls` a second later. Their
+    times, which `tool` counts from T0, are moved with it."""
+    for call in calls:
+        call["time"] = {k: ms + at - T0 for k, ms in call.get("time", {}).items()}
     store.session(id, **{"time_created": at, "time_updated": at, "time_idle": at + 1, **values})
     store.assistant(id, 5, *calls, at=at + 1000)
     return id
@@ -78,9 +84,72 @@ def test_a_main_session_is_in_the_window_when_its_own_interval_overlaps_it(radar
 
 
 def test_a_call_outside_the_window_is_not_counted_though_its_session_is(radar, store):
-    session(store, "ses_a", tool("read", created=T0 - 20 * DAY), at=T0 - 20 * DAY)
+    session(store, "ses_a", tool("read"), at=T0 - 20 * DAY)
     store.assistant("ses_a", 6, tool("write"), at=T0)
     assert [i["tool"] for i in report(radar)["invocations"]] == ["write"]
+
+
+MIDNIGHT = T0 + DAY // 2  # the end of 2026-12-19
+THE_19TH, THE_20TH = "2026-12-19", "2026-12-20"
+# Each window over that midnight, and the calls of `across_midnight` it holds.
+NIGHTS = [
+    ((THE_19TH, THE_19TH), ["read"]),
+    ((THE_20TH, THE_20TH), ["write"]),
+    ((THE_19TH, THE_20TH), ["read", "write"]),
+]
+
+
+def across_midnight(store: OpencodeStore, id: str, **values: Any) -> str:
+    """A session whose one message begins on the 19th and makes a call on each side."""
+    calls = [tool("read", created=MIDNIGHT - 500), tool("write", created=MIDNIGHT + 500)]
+    store.session(id, time_created=MIDNIGHT - 2000, time_idle=MIDNIGHT + 900, **values)
+    store.assistant(id, 5, *calls, at=MIDNIGHT - 1000)
+    return id
+
+
+def over(radar: Radar, since: str, until: str) -> dict[str, Any]:
+    return radar.report("widget", "--source", "opencode", "--since", since, "--until", until)
+
+
+@pytest.mark.parametrize(("window", "tools"), NIGHTS)
+def test_a_call_after_midnight_counts_in_the_new_day(radar, store, window, tools):
+    across_midnight(store, "ses_a")
+    doc = over(radar, *window)
+    m = doc["metrics"]
+    assert [i["tool"] for i in doc["invocations"]] == tools
+    assert (m["sessions_in_window"], doc["scan"]["in_time_window"]) == (1, 1)
+    assert m["sessions_with_use_outside_census"] == 0
+
+
+@pytest.mark.parametrize(("window", "tools"), NIGHTS)
+def test_so_does_a_subagents_which_moves_no_denominator(radar, store, window, tools):
+    session(store, "ses_main", at=T0)
+    across_midnight(store, "ses_child", parent_id="ses_main")
+    doc = over(radar, *window)
+    m = doc["metrics"]
+    assert [i["tool"] for i in doc["invocations"]] == tools
+    main = 0 if window == (THE_20TH, THE_20TH) else 1
+    assert (m["sessions_in_window"], doc["scan"]["in_time_window"]) == (main, main + 1)
+    assert m["sessions_with_use_outside_census"] == 1 - main
+
+
+def test_a_turn_after_midnight_keeps_its_session_in_the_new_day(radar, store):
+    store.session("ses_a", time_created=T0)
+    times = {"created": MIDNIGHT + 500, "completed": MIDNIGHT + 900}
+    store.assistant("ses_a", 5, tokens=usage(1, 1), at=T0, time=times)
+    assert over(radar, THE_20TH, THE_20TH)["metrics"]["sessions_in_window"] == 1
+
+
+def test_what_a_fork_copied_does_not_stretch_its_interval(radar, store):
+    boundary = json.dumps({"type": "before", "messageID": "msg_gone"})
+    store.session("ses_fork", fork_session_id="ses_gone", fork_boundary=boundary)
+    late, times = MIDNIGHT + 500, {"created": MIDNIGHT + 500}
+    copied = {"id": "msg_copy_5", "tokens": usage(1, 1), "time": times}
+    store.assistant("ses_fork", 5, tool("read", created=late), at=T0 - 1000, **copied)
+    store.assistant("ses_fork", 8, tool("edit"), at=T0)
+    assert over(radar, THE_19TH, THE_19TH)["metrics"]["sessions_in_window"] == 1
+    new_day = over(radar, THE_20TH, THE_20TH)
+    assert new_day["metrics"]["sessions_in_window"] == new_day["scan"]["in_time_window"] == 0
 
 
 def test_a_child_is_read_and_is_not_a_session_of_the_denominator(radar, store):
@@ -291,6 +360,84 @@ def test_an_entry_with_a_matcher_opencode_can_meet_is_not_warned_about(radar, st
     session(store, "ses_a")
     doc = report(radar)
     assert doc["source"]["claude_only_matchers"] == [] and said(doc, "Claude Code") == []
+
+
+OCCASIONS_CLAUDE_ONLY = (
+    "[WARN] widget: every opportunity matcher is a name of Claude Code's (such as mcp__...), "
+    "which no opencode call carries; finding no occasion here is not evidence - add the opencode "
+    "spelling, <server>_<tool> for an MCP tool, to [telemetry].opportunity_match"
+)
+NEVER_AROSE = "never arose"
+
+
+def test_occasions_only_claude_could_show_are_not_said_never_to_have_arisen(radar, store):
+    occasions = '["mcp__web__*", "NotebookEdit"]'
+    radar.tool("widget", entry(f'match = ["widget_*"]\nopportunity_match = {occasions}'))
+    session(store, "ses_a", tool("web_search"))
+    doc = report(radar)
+    assert doc["source"]["claude_only_matchers"] == ["mcp__web__*", "NotebookEdit"]
+    assert doc["findings"][0] == OCCASIONS_CLAUDE_ONLY and CLAUDE_ONLY not in doc["findings"]
+    [finding] = said(doc, "zero measured use")
+    assert "this source cannot tell whether an occasion arose" in finding
+    files = written(radar)
+    assert all(NEVER_AROSE not in text for text in (json.dumps(doc), *files.values()))
+    assert (
+        "this source cannot tell whether an occasion arose" in files["md"].split("## Findings")[0]
+    )
+
+
+def test_both_kinds_of_matcher_are_listed_once_and_warned_about_apart(radar, store):
+    uses, occasions = '["mcp__w__*", "mcp__v__*"]', '["mcp__w__*", "mcp__u__*"]'
+    radar.tool("widget", entry(f"match = {uses}\nopportunity_match = {occasions}"))
+    session(store, "ses_a", tool("read"))
+    doc = report(radar)
+    listed = ["mcp__w__*", "mcp__v__*", "mcp__u__*"]
+    assert doc["source"]["claude_only_matchers"] == listed
+    assert doc["findings"][:2] == [CLAUDE_ONLY, OCCASIONS_CLAUDE_ONLY]
+
+
+@pytest.mark.parametrize(
+    "occasions",
+    [
+        'opportunity_match = ["mcp__web__*", "web_*"]',
+        'opportunity_match = ["mcp__web__*"]\nopportunity_match_skill = ["web:*"]',
+        'opportunity_match = ["mcp__web__*"]\nopportunity_match_command = ["curl"]',
+        'opportunity_match = ["webfetch"]',
+    ],
+)
+def test_occasions_opencode_can_show_keep_the_note_of_today(radar, store, occasions):
+    radar.tool("widget", entry(f'match = ["widget_*"]\n{occasions}'))
+    session(store, "ses_a", tool("read"))
+    doc = report(radar)
+    assert doc["source"]["claude_only_matchers"] == [] and said(doc, "opportunity matcher is") == []
+    [finding] = said(doc, "zero measured use")
+    assert finding.endswith("which points at reading (1): the occasion never arose.")
+
+
+@pytest.mark.parametrize(
+    ("glob", "blind"),
+    [
+        ("mcp__web__fetch", True),
+        ("NotebookEdit", True),
+        ("*", False),
+        ("Web*", False),
+        ("Figma_get", False),
+        ("grep", False),
+        # Where names are matched whatever their case, as on Windows, this one finds `webfetch`.
+        ("WebFetch", os.path.normcase("A") == "A"),
+    ],
+)
+def test_which_names_no_opencode_call_can_meet(glob, blind):
+    assert unseen_occasions(Matchers([glob], [], [])) == ([glob] if blind else [])
+
+
+def test_the_claude_path_keeps_its_note_on_occasions(radar):
+    radar.tool("widget", entry('match = ["mcp__w__*"]\nopportunity_match = ["mcp__web__*"]'))
+    radar.session("s1", [note("2026-12-19T12:00:00.000Z")])
+    doc = radar.report("widget", *WINDOW)
+    [finding] = said(doc, "zero measured use")
+    assert finding.endswith("which points at reading (1): the occasion never arose.")
+    assert said(doc, "opencode") == []
 
 
 def test_the_warning_is_not_given_on_the_claude_path(radar):
