@@ -545,6 +545,111 @@ def test_a_use_this_source_could_show_keeps_the_ratio_and_the_note(radar, store)
     assert "| of those, sessions that used the tool | 0/1 (0%) |" in written(radar)["md"]
 
 
+PLAIN_CLAUDE_ONLY = (
+    "[WARN] widget: every matcher is a name of Claude Code's (such as mcp__...), which no opencode "
+    "call carries; a zero here is not evidence - add the opencode spelling, <server>_<tool> for "
+    "an MCP tool, to [telemetry].match"
+)
+
+
+@pytest.mark.parametrize("uses", ['["NotebookEdit"]', '["mcp__w__*", "NotebookEdit"]'])
+def test_an_entry_with_a_plain_name_of_claudes_is_warned_about_too(radar, store, uses):
+    radar.tool("widget", entry(f"match = {uses}"))
+    session(store, "ses_a", tool("edit"))
+    doc = report(radar)
+    assert doc["findings"][0] == PLAIN_CLAUDE_ONLY and CLAUDE_ONLY not in doc["findings"]
+    assert doc["source"]["claude_only_matchers"] == json.loads(uses)
+
+
+def pilot(telemetry: str) -> str:
+    criteria = "[pilot_exit]\nmin_sessions_with_use = 2\nmin_invocations = 1\n"
+    return entry(telemetry, extra=criteria).replace('ring = "adopt"', 'ring = "pilot"')
+
+
+def verdicts(doc: dict[str, Any]) -> dict[str, str]:
+    return {c["check"]: c["verdict"] for c in doc["checks"]}
+
+
+NOT_KNOWN = {"min_sessions_with_use": "unevaluated", "min_invocations": "unevaluated"}
+
+
+def test_what_no_call_could_show_is_neither_unused_nor_below_a_threshold(radar, store):
+    radar.tool("widget", pilot('match = ["mcp__w__*"]\nexposed = ["mcp__w__search"]'))
+    session(store, "ses_a", tool("w_search"))
+    doc = report(radar)
+    assert doc["metrics"]["exposure"]["unused"] is None
+    assert verdicts(doc) == NOT_KNOWN and said(doc, "not met") == []
+    assert all("is not known" in c["detail"] for c in doc["checks"])
+    md = written(radar)["md"]
+    assert "- never used (dead weight): n/a" in md and "  - `search`" not in md
+
+
+def test_what_a_call_could_show_and_did_not_is_unused_and_below(radar, store):
+    radar.tool("widget", pilot('match = ["w_*"]\nexposed = ["mcp__w__search"]'))
+    session(store, "ses_a", tool("read"))
+    doc = report(radar)
+    assert doc["metrics"]["exposure"]["unused"] == ["search"]
+    assert set(verdicts(doc).values()) == {"NOT met"}
+    assert "- never used (dead weight): 1" in written(radar)["md"]
+
+
+def killed(store: OpencodeStore, id: str, at: int = T0, **values: Any) -> None:
+    """A session whose process was killed inside an `execute` call: its list was never written."""
+    store.session(id, **{"time_created": at, "time_updated": at, "time_idle": None, **values})
+    lost = tool("execute", "running", created=at, completed=None, metadata={})
+    store.assistant(id, 5, lost, at=at, time={"created": at})
+
+
+@pytest.mark.parametrize("seen", [0, 1])
+def test_a_list_that_was_never_written_settles_nothing(radar, store, seen):
+    exposed = 'exposed = ["mcp__w__search"]\nalso_runs_in = ["a git hook"]'
+    radar.tool("widget", pilot(f'match = ["w_*"]\n{exposed}\nopportunity_match = ["grep"]'))
+    killed(store, "ses_a")
+    session(store, "ses_b", *[tool("grep")] * seen)
+    doc = report(radar)
+    [finding] = said(doc, "[WARN] widget: 1 `execute` call(s)")
+    assert "are not known" in finding
+    [finding] = said(doc, "zero measured use")
+    assert CANNOT_TELL_USE in finding
+    assert [c for c in CONCLUSIONS if c in finding] == []
+    m = doc["metrics"]
+    assert m["exposure"]["unused"] is None and m["taken_ratio"] is None
+    assert (m["opportunity_sessions"], m["sessions_with_use_among_opportunity"]) == (seen, None)
+    assert verdicts(doc) == NOT_KNOWN
+    # An occasion can be among the lost calls too.
+    unknown = "cannot tell whether an occasion arose"
+    assert (unknown in finding) == (not seen)
+    before_findings = written(radar)["md"].split("## Findings")[0]
+    assert (unknown in before_findings) == (not seen)
+    if not seen:
+        assert NEVER_AROSE not in before_findings
+
+
+def test_uses_that_were_seen_beside_a_lost_list_are_a_floor(radar, store):
+    exposed = 'exposed = ["mcp__w__search", "mcp__w__fetch"]'
+    radar.tool("widget", pilot(f'match = ["w_*"]\n{exposed}'))
+    killed(store, "ses_a")
+    session(store, "ses_b", execute(inner("w.search")))
+    doc = report(radar)
+    assert doc["metrics"]["invocations"] == 1 and doc["metrics"]["exposure"]["used"] == ["search"]
+    assert doc["metrics"]["exposure"]["unused"] is None
+    assert verdicts(doc) == NOT_KNOWN | {"min_invocations": "met"}
+
+
+def test_only_lost_lists_of_the_window_and_of_the_session_itself_count(radar, store):
+    radar.tool("widget", entry('match = ["w_*"]\nexposed = ["mcp__w__search"]'))
+    killed(store, "ses_before", at=T0 - 20 * DAY)
+    store.assistant("ses_before", 6, tool("read"), at=T0)
+    boundary = json.dumps({"type": "before", "messageID": "msg_gone"})
+    store.session("ses_fork", fork_session_id="ses_gone", fork_boundary=boundary)
+    lost = tool("execute", "running", completed=None, metadata={})
+    store.assistant("ses_fork", 5, lost, id="msg_copy_5")
+    session(store, "ses_done", execute(failed=True), execute())
+    doc = report(radar)
+    assert said(doc, "`execute` call(s)") == []
+    assert doc["metrics"]["exposure"]["unused"] == ["search"]
+
+
 def test_a_use_that_was_seen_after_all_keeps_the_ratio(radar, store):
     """A server can be named so that its tools read like Claude Code's."""
     radar.tool("widget", entry('match = ["mcp__w__*"]\nopportunity_match = ["grep"]'))
@@ -879,13 +984,16 @@ def test_all_writes_the_reports_each_entry_gets_alone(radar, store):
     make = tool("shell", input={"command": "make"})
     made = execute(inner("widget.search"), inner("widget.search", "error"))
     session(store, "ses_late", make, made, at=T0 + 3 * DAY, time_idle=None, version="2.2.4")
+    killed(store, "ses_killed", version="2.2.4")
     done = radar.run("--all", "--source", "opencode", "--until", UNTIL)
     assert done.returncode == 0, done.stdout
     assert "3 entries with a matcher" in done.stdout
     stems = {"alpha": STEM, "beta": f"2026-12-21_{UNTIL}", "widget": STEM}
     shared = {t: json.loads(written(radar, s, t)["json"]) for t, s in stems.items()}
     facts = ("store_versions", "sessions_in_progress", "fork_copies_skipped")
-    assert [shared["widget"]["source"][f] for f in facts] == [["2.2.4", "2.2.5"], 1, 1]
+    assert [shared["widget"]["source"][f] for f in facts] == [["2.2.4", "2.2.5"], 2, 1]
+    lost = {t: len(said(doc, "`execute` call(s)")) for t, doc in shared.items()}
+    assert lost == {"alpha": 1, "beta": 0, "widget": 1}
     assert [shared["beta"]["source"][f] for f in facts] == [["2.2.4"], 1, 0]
     for name, stem in stems.items():
         assert radar.run(name, "--source", "opencode", "--until", UNTIL).returncode == 0

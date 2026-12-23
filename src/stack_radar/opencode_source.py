@@ -56,6 +56,7 @@ class OpencodeCensus:
     store_versions: list[str]
     sessions_in_progress: int
     fork_copies_skipped: int  # rows
+    unlisted_calls: int  # `execute` calls in the window without the list of what they called
     findings: list[str]  # about the whole store
     transcripts_excluded_by_timestamp: int = 0
     dated_by_mtime: int = 0
@@ -121,6 +122,11 @@ class OpencodeSource:
             store_versions=sorted({s.version for s in scanned}),
             sessions_in_progress=sum(s.in_progress for s in scanned),
             fork_copies_skipped=sum(store.fork_copies[s.id] for s in scanned),
+            unlisted_calls=sum(
+                call.unlisted and call.at is not None and since <= call.at.date() <= until
+                for s in scanned
+                for call in store.calls[s.id]
+            ),
             findings=self._findings(),
         )
 

@@ -19,7 +19,7 @@ the field report or the gate's exit code sees.
   `[paths].opencode_db`, or `--opencode-db`. An entry's matchers are read from opencode's
   `shell` and `skill` calls and from its tool names, where an MCP tool is `<server>_<tool>`,
   called directly or from the code of an `execute` call; an
-  entry whose matchers are all Claude Code MCP names gets a `[WARN]` that its zero is not
+  entry whose matchers are all names of Claude Code's gets a `[WARN]` that its zero is not
   evidence, and so does one whose opportunity matchers opencode can never meet. The report is
   a variant of the same document, written under `field/<tool>/opencode/`: it has a `source`
   object, its `claude_home` is `null`, and some `scan` keys count sessions where they count

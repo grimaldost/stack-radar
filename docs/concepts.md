@@ -438,8 +438,9 @@ these differences:
 | `metrics.transcripts_excluded_by_timestamp`, `metrics.sessions_dated_by_mtime` | always 0: opencode stores no file times |
 | `metrics.replayed_dropped` | matching calls in a fork's copies of its source's rows |
 | `metrics.slugs[].slug` | the main session's working folder, spelled as Claude Code spells one |
-| `metrics.taken_ratio`, `metrics.sessions_with_use_among_opportunity` | `null` when no opencode call can meet any of the use matchers: whether an occasion was taken is then not known |
-| `metrics.exposure` | a used name counts as the longest declared leaf it ends in, since `<server>_<tool>` does not show where the server's name ends |
+| `metrics.taken_ratio`, `metrics.sessions_with_use_among_opportunity` | `null` when the report's zero is not known (below) |
+| `metrics.exposure` | a used name counts as the longest declared leaf it ends in, since `<server>_<tool>` does not show where the server's name ends; `unused` is `null` when what was not seen is not known (below) |
+| `checks` | a `min_sessions_with_use` or `min_invocations` that the counts do not reach is `unevaluated`, not `NOT met`, when what was not seen is not known (below) |
 | `findings` | worded for a store. A `[NOTE]` when the oldest session starts after `--since` stands where the retention warning does; there is no prescan warning; the sessions in progress and what the reader could not count are said |
 
 `source` says which store the report describes:
@@ -458,12 +459,19 @@ these differences:
   subagents whose chain of parents breaks and the fork rows that may or may not be copies.
   Both are of the whole store, and a finding says each when it is not 0.
 - `claude_only_matchers` lists the entry's use matchers when all of them are MCP names in
-  Claude Code's spelling (`mcp__...`), and its opportunity matchers when all of them are such
-  names or tools of Claude Code's own that opencode has no name for (`NotebookEdit`). It is
-  empty otherwise. A `[WARN]` for each kind says that its zero is not evidence, and the
-  report says that this source cannot tell whether an occasion arose.
+  Claude Code's spelling (`mcp__...`) or tools of Claude Code's own that opencode has no name
+  for (`NotebookEdit`), and its opportunity matchers likewise. It is empty otherwise. A
+  `[WARN]` for each kind says that its zero is not evidence.
 
 `read_at`, like `generated_at`, differs between two runs over the same store.
+
+**When a zero is not known.** Two things keep an opencode store from showing a use. All the
+entry's use matchers can be in Claude Code's spelling, as above. And an `execute` call of the
+window can be without the list of what its code called: opencode writes the list when the call
+ends, so one that is still running has none yet, and one whose process was killed never will. A
+`[WARN]` counts those calls. In both cases a zero settles nothing, so the report draws no
+reading from it, lists no tool as never used and calls no threshold unmet. The same is said of
+an occasion that none of the opportunity matchers could have shown.
 
 **What it does not see:**
 
