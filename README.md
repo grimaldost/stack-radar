@@ -32,8 +32,8 @@ verbs that look at the machine read or write under the profile's `claude_home`, 
 session transcripts, `radar reconcile` its plugin and skill records, `radar versions` its
 plugin record, `radar bootstrap` surveys it, the gate's invariant scan reads the files a
 session loads from it, and the two feedback verbs keep their registry and inbox under it by
-default. Much of what makes this more than a spreadsheet is shaped around Claude Code. The
-one verb that reads another harness is `radar field`, which takes opencode's sessions with
+default. Much of what makes this more than a spreadsheet is shaped around Claude Code. Two
+verbs read another harness: `radar field` and `radar economics` take opencode's sessions with
 `--source opencode`.
 
 **No, if** you want a dashboard. There is no server, no web app and no database: the
