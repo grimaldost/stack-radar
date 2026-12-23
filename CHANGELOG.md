@@ -27,6 +27,14 @@ the field report or the gate's exit code sees.
   see, is in *Reading opencode's session store* in `docs/concepts.md`. The Claude Code reports,
   their place and their messages do not change.
   **(consumer-affecting)**
+- `radar economics --source opencode` prints the token economics of opencode's sessions, from
+  the same store, with `--opencode-db` as for `radar field`. The document keeps its keys and
+  `schema_version` 1, and gains a `source` object that says when and by which reader the store
+  was read, and which tokens belong to no turn: those of the compactions, and those that a
+  session's own total holds beyond its rows, such as the call that writes its title. Its
+  `notes` say what the store leaves unknown, and which figures are of whole sessions and not of
+  the window. The store and the folders of the sessions are not named. See *Token economics of opencode's sessions* in
+  `docs/concepts.md`. The Claude Code output does not change.
 
 ## [0.5.1] - 2026-12-06
 
