@@ -264,7 +264,9 @@ An environment profile, `environments/<ENV>.toml`, says what one kind of machine
 its `rings`, its `exclude` list, the `require_env` names it checks, its `[flags]`, and the
 `[paths]` the verbs use — `claude_home`, `documents`, `feedback_root` and the rest. The
 profile is tracked, so every machine that pulls the catalogue reads it, and a path under the
-home directory is written with a leading `~` that every reader expands.
+home directory is written with a leading `~` that every reader expands. `opencode_db`, the
+one that `radar field --source opencode` reads, names a file: opencode's session database.
+No verb writes it into a profile.
 
 A path that is true of this workstation only belongs in the profile's **overlay**,
 `environments/<ENV>.local.toml`, which is gitignored. The profile names it —
@@ -306,7 +308,8 @@ already has a history, and watching one costs it nothing. The history is read on
 a report's window starts at `[telemetry].since` — which `radar add` sets to the day it writes
 the entry, unless `--telemetry-since` gives an earlier one — so `radar field <tool> --since
 <an earlier date>` is what reads the use before it. A zero from a window that began today
-says nothing about the months before.
+says nothing about the months before. The sessions of a second harness, opencode, are read
+the same way with `--source opencode` (*Reading opencode's session store*, below).
 
 An entry declares how its use is recognised:
 
@@ -379,6 +382,102 @@ cross-checked, and the profile names the directory that holds them as
 A table that records only the interpreter for `python tool.py`, or only the shell for
 `bash <script>`, reads as drift on an entry matched by its script name. That is a real
 disagreement, and the report keeps it.
+
+### Reading opencode's session store
+
+`radar field --source opencode` makes the same report from the sessions of opencode, a
+second agent harness. opencode keeps them in one SQLite database, which the profile names as
+`[paths].opencode_db`, or `--opencode-db` for one run; the engine does not look for it. The
+database is opened read-only, all of it is read at one instant, the newest rows in the
+`-wal` file beside it included, and it is never copied. It also holds opencode's
+credentials: the reader runs a fixed list of statements over the session tables and cannot
+reach the others. No prompt, answer, tool output, skill body or session title gets into a
+report.
+
+The entry's matchers are the same three, read from opencode's calls:
+
+| opencode call (2.2.5) | matcher | read from | reported as |
+|---|---|---|---|
+| `shell` | `match_command`, through the same resolved chain | `input.command` | `cmd:` and the executable |
+| `skill` | `match_skill` | `input.id` | `skill:` and the id |
+| any other (`read`, `edit`, `subagent`, an MCP tool as `<server>_<tool>`) | `match` | the name | the name |
+
+The opencode spelling of an MCP tool goes in the entry's `match` list, beside the Claude Code
+one.
+
+**What is counted.** A session is in the window when the interval from its start to its own
+last message overlaps it, on UTC dates. Only main sessions are in the denominator. A
+subagent has a session of its own: it is read when its own interval overlaps, and its calls
+are credited to the main session it descends from. A fork is a session from the moment it
+was made, and the calls it copied from its source are dropped and counted. A call that ended
+in an error, and a shell command with an exit code other than 0, are errors. Latency runs
+from the call's creation to its completion, so it includes the wait for a permission.
+
+**The report** is written under `field/<tool>/opencode/`, apart from the Claude Code
+reports: the two harnesses have one denominator each, and no report adds them up. An entry's
+exit criteria are checked against this report's own counts. It is the same document, with
+these differences:
+
+| key | in the opencode report |
+|---|---|
+| `claude_home` | `null` |
+| `source` | only here; described below |
+| `scan.transcripts_on_disk` | every session in the store, main and subagents' |
+| `scan.in_time_window` | the sessions read for the window |
+| `scan.prescan_hits`, `scan.parsed` | the same number: there is no prescan |
+| `scan.malformed_lines` | assistant rows, in the whole store, whose data is not a JSON object |
+| `scan.wall_clock_s` | without the reading of the store, which every window of a command shares |
+| `scan.oldest_record_by_head_scan` | the day the oldest main session of the store starts; exact, not a ceiling |
+| `metrics.transcripts_excluded_by_timestamp`, `metrics.sessions_dated_by_mtime` | always 0: opencode stores no file times |
+| `metrics.replayed_dropped` | matching calls in a fork's copies of its source's rows |
+| `metrics.slugs[].slug` | the main session's working folder, spelled as Claude Code spells one |
+| `metrics.exposure` | a used name counts as the longest declared leaf it ends in, since `<server>_<tool>` does not show where the server's name ends |
+| `findings` | worded for a store. A `[NOTE]` when the oldest session starts after `--since` stands where the retention warning does; there is no prescan warning; the sessions in progress and what the reader could not count are said |
+
+`source` says which store the report describes:
+
+- `kind` is `"opencode"`, and `reader` is `"opencode-store/1"`, the shape of store the
+  engine reads.
+- `store` is the database file, and `read_at` the moment it was read. The report describes
+  the store as of then, and nothing is cached.
+- `store_versions` are the opencode versions that made the sessions read.
+- `migrations` has the store's `count` of migrations, the `last` one, and `known_absent`,
+  how many of those the engine knows are missing.
+- `sessions_in_progress` counts the sessions read that were in progress. Each counts in the
+  census by its interval so far, and a call still running has no result.
+- `fork_copies_skipped` counts the rows, calls or not, that the forks read had copied.
+- `unknown_shapes` counts values of a shape the engine does not know, and `anomalies` the
+  subagents whose chain of parents breaks and the fork rows that may or may not be copies.
+  Both are of the whole store, and a finding says each when it is not 0.
+- `claude_only_matchers` lists the entry's matchers when all of them are MCP names in Claude
+  Code's spelling (`mcp__...`), and is empty otherwise. Such an entry counts nothing here,
+  and a `[WARN]` says that its zero is not evidence.
+
+`read_at`, like `generated_at`, differs between two runs over the same store.
+
+**What it does not see:**
+
+- An MCP tool is matched only by a glob in opencode's spelling. An entry whose matchers are
+  all in Claude Code's measures nothing, and says so; one with only some of them so spelled
+  measures the rest without a word. The same holds for `opportunity_match`: a Claude Code
+  name there (`WebFetch`, `mcp__...`) never finds an occasion.
+- A skill the person invokes is not counted, only one the model loads. Slash commands and
+  hooks are measured on neither harness.
+- `--reconcile` is refused: the invocation table is of Claude Code's transcripts.
+- The oldest session is known exactly, but not whether older ones were pruned: opencode's
+  retention is not known.
+- Only the store of opencode 2.2.5 is read. One with a migration the engine does not know is
+  refused until a release that knows it. A release channel other than the default keeps a
+  database of its own, which needs its own run, with `--opencode-db`.
+- The calls of an interrupted turn can stay without a result. A session whose process was
+  killed looks the same as a live one, so it stays "in progress".
+- The error rule follows one measurement: Claude Code 2.1.316 marks a shell command that
+  exits 3 as an error. For search and comparison commands (`grep`, `rg`, `find`, `diff`,
+  `test`, `git diff`) Claude Code does not mark exit 1 as one, by the text of its program and
+  not by a measurement, so the errors of a tool matched by such a command can read higher on
+  opencode.
+- A session's interval ends where its last message starts. A call made after midnight, in a
+  last message begun before it, is missing from a window that opens on the new day.
 
 ## Discovery — what the sessions were shown
 

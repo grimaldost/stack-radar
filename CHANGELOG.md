@@ -12,6 +12,20 @@ the field report or the gate's exit code sees.
 
 ## [Unreleased]
 
+### Added
+
+- `radar field --source opencode` makes the field report from the session store of opencode
+  2.2.5 instead of Claude Code's transcripts. The store is the file the profile names as
+  `[paths].opencode_db`, or `--opencode-db`. An entry's matchers are read from opencode's
+  `shell` and `skill` calls and from its tool names, where an MCP tool is `<server>_<tool>`; an
+  entry whose matchers are all Claude Code MCP names gets a `[WARN]` that its zero is not
+  evidence. The report is a variant of the same document, written under
+  `field/<tool>/opencode/`: it has a `source` object, its `claude_home` is `null`, and some
+  `scan` keys count sessions where they count files. What each key means, and what the
+  opencode report cannot see, is in *Reading opencode's session store* in `docs/concepts.md`.
+  The Claude Code reports, their place and their messages do not change.
+  **(consumer-affecting)**
+
 ## [0.5.1] - 2026-12-06
 
 Released as a patch and not a minor, because no reader of the entry schema or of the field report

@@ -29,12 +29,13 @@ import json
 import os
 import subprocess
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
 from engine_run import call_main, run_engine
+from opencode_fixture import OpencodeStore
 from stack_radar import __version__
 from stack_radar.init import compatible_range
 
@@ -230,6 +231,8 @@ class Radar:
         (self.home / "projects").mkdir(parents=True, exist_ok=True)
         self.transcript_index = root / "transcript-index"
         self.discovery_table = self.transcript_index / "derived" / "discovery.jsonl"
+        self.opencode_db = root / "opencode" / "opencode.db"
+        self._stores: list[OpencodeStore] = []
         # The home directory the subprocesses see, or None to inherit the machine's. The
         # field report redacts the home out of what it writes, so a test of that has to
         # choose the home - otherwise it would be asserting about the real account, which
@@ -241,7 +244,13 @@ class Radar:
         self.write_environment()
 
     # ------------------------------------------------------------------ inputs
-    def write_environment(self, *, with_index: bool = False, with_discovery: bool = False) -> None:
+    def write_environment(
+        self,
+        *,
+        with_index: bool = False,
+        with_discovery: bool = False,
+        with_opencode: bool = False,
+    ) -> None:
         lines = [
             'name = "default"',
             'rings = ["own", "adopt", "pilot"]',
@@ -253,6 +262,8 @@ class Radar:
             lines.append(f'transcript_index = "{self.transcript_index.as_posix()}"')
         if with_discovery:
             lines.append(f'discovery_index = "{self.discovery_table.as_posix()}"')
+        if with_opencode:
+            lines.append(f'opencode_db = "{self.opencode_db.as_posix()}"')
         (self.root / "environments" / "default.toml").write_text(
             "\n".join(lines) + "\n", encoding="utf-8"
         )
@@ -282,6 +293,18 @@ class Radar:
         if mtime is not None:
             os.utime(path, (mtime, mtime))
         return path
+
+    def opencode_store(self, path: Path | None = None) -> OpencodeStore:
+        """An empty opencode store at `path`, by default where `with_opencode` says it is.
+        It stays open for writing, as opencode's own does, until the test ends."""
+        path = path or self.opencode_db
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._stores.append(OpencodeStore(path))
+        return self._stores[-1]
+
+    def close(self) -> None:
+        for store in self._stores:
+            store.close()
 
     def index_rows(self, rows: list[dict], *, generated_at: str) -> None:
         """A synthetic invocation table (invocation table format, version 1)."""
@@ -389,5 +412,7 @@ class Radar:
 
 
 @pytest.fixture
-def radar(tmp_path: Path) -> Radar:
-    return Radar(tmp_path / "radar")
+def radar(tmp_path: Path) -> Iterator[Radar]:
+    made = Radar(tmp_path / "radar")
+    yield made
+    made.close()
