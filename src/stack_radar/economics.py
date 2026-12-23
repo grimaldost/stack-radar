@@ -43,7 +43,8 @@ an assistant row with tokens, a fork's copies left out. The document has a `sour
 beside the same keys, and some tokens in it that belong to no turn: those of compactions,
 and those a session's total holds beyond its rows. The store has no time to live, and it has
 a 0 where a provider reported nothing; what that leaves unknown is said, as is whatever the
-reader could not count: in the Markdown, and beside a `--json` document on stderr.
+reader could not count, in the notes of `source`: the Markdown has them too, and they go to
+stderr with `--json` or when there is no report.
 
 THE HONEST ZERO. A window in which no assistant message carries usage prints one `[WARN]`
 line naming how many transcripts were read and exits 1: a table of zeros there would
@@ -62,7 +63,6 @@ from pathlib import Path
 from typing import Any
 
 from .field_report import crossed_flags, opencode_source
-from .opencode_source import OpencodeCensus
 from .radar_lib import (
     begin_command,
     default_environment,
@@ -391,33 +391,39 @@ def _all_tokens(t: dict[str, int]) -> int:
     return sum(t[key] for key in FIELDS)
 
 
-def opencode_notes(doc: dict[str, Any], census: OpencodeCensus) -> list[str]:
-    """What an opencode store leaves unknown in this report, one line each."""
-    said = []
-    if n := census.sessions_in_progress:
+def opencode_notes(doc: dict[str, Any], in_progress: int, unwritten: Sequence[str]) -> list[str]:
+    """What the figures of an opencode report cannot say of themselves, one line each.
+
+    `in_progress` is of sessions, and `unwritten` the models without a cache write.
+    """
+    said = [
+        "[NOTE] a step cut short, by the person or with the process while the provider was still "
+        "answering, has no tokens in the store and is no turn: the totals are a floor"
+    ]
+    if in_progress:
         said.append(
-            f"[NOTE] {n} of the sessions read {'was' if n == 1 else 'were'} in progress, or had "
-            "the process killed, which looks the same: the tokens of a step that has not ended "
-            "are not in the store"
+            f"[NOTE] {in_progress} of the sessions read {'was' if in_progress == 1 else 'were'} "
+            "in progress, or had the process killed, which looks the same"
         )
-    if not doc["totals"]["turns"]:
-        beside, rest = doc["source"]["compaction"], doc["source"]["unattributed"]
-        if beside["rows"] or any(rest.values()):
-            said.append(
-                f"[NOTE] the sessions read hold {beside['rows']} compaction row(s) with "
-                f"{_all_tokens(beside):,} tokens, and {_all_tokens(rest):,} tokens of no row, "
-                "used inside the window or not"
-            )
-    elif not doc["ttl"]["turns_with_creation"]:
+    src = doc["source"]
+    beside, rest, copies = src["compaction"], src["unattributed"], src["fork_copies_skipped"]
+    if beside["rows"] or any(rest.values()) or copies:
         said.append(
-            "[NOTE] no turn in the window has a cache write; opencode stores 0 where a provider "
-            "reports none, so neither the 0 of cache creation nor the 0 of re-creation events is "
-            "a measurement"
+            "[NOTE] of the whole sessions read, inside the window or not, so not to be added up "
+            f"over several windows: {beside['rows']:,} compaction row(s) with "
+            f"{_all_tokens(beside):,} tokens, {_all_tokens(rest):,} tokens of no row, and "
+            f"{copies:,} row(s) that forks had copied"
+        )
+    if unwritten:
+        said.append(
+            "[NOTE] no cache write in the window by these models, and opencode stores 0 where a "
+            "provider reports none, so their cache creation and re-creation figures are no "
+            f"measurement: {', '.join(unwritten)}"
         )
     return said
 
 
-def _opencode_head(doc: dict[str, Any], notes: Sequence[str]) -> list[str]:
+def _opencode_head(doc: dict[str, Any]) -> list[str]:
     src, undated = doc["source"], doc["undated_records"]
     return [
         f"- source: opencode's session store, as it was at {src['read_at']} "
@@ -430,7 +436,8 @@ def _opencode_head(doc: dict[str, Any], notes: Sequence[str]) -> list[str]:
         f"- in the whole store: {doc['malformed_lines']:,} assistant rows that are no JSON "
         "object, skipped; steps with tokens and no time, skipped: "
         + ("not told from other unknown shapes" if undated is None else _n(undated)),
-        *(f"- {note}" for note in notes),
+        # A note's mark is brackets, and the rest can hold a model's name.
+        *(f"- {mark} {md_text(said)}" for mark, said in (n.split(" ", 1) for n in src["notes"])),
     ]
 
 
@@ -470,8 +477,7 @@ _TURN = (
 _OPENCODE_TURN = (
     "- A turn is one step of the model that has tokens in the store and that the session made "
     "itself: a step that a fork copied is its source's turn. One that the person stopped is a "
-    "turn when it has tokens. A step cut while the provider was answering has none, so the "
-    "totals are a floor. The model is `<provider>/<model>`, and the time is when the step began.",
+    "turn when it has tokens. The model is `<provider>/<model>`, and the time is when the step began.",
     "- opencode stores a session's output without its reasoning and its input without the cached "
     "part. Here thinking is part of output, as for Claude Code. That was measured with one "
     "provider, an OpenAI-compatible one: what another's cache and reasoning tokens mean was not. "
@@ -493,8 +499,9 @@ def _recreation(rec: dict[str, Any], uncached_total: int) -> list[str]:
     ]
 
 
-def render_md(doc: dict[str, Any], notes: Sequence[str] = ()) -> str:
-    """The report as Markdown. `notes` are what an opencode source leaves unknown."""
+def render_md(doc: dict[str, Any], unwritten: Sequence[str] = ()) -> str:
+    """The report as Markdown. `unwritten` are the models of an opencode source without a
+    cache write."""
     src = doc.get("source")  # absent from a report on Claude Code
     given = "--opencode-db" if src else "--claude-home"
     t = doc["totals"]
@@ -509,7 +516,7 @@ def render_md(doc: dict[str, Any], notes: Sequence[str] = ()) -> str:
         f"- environment: {doc['environment'] or f'(none, {given} given)'}",
     ]
     if src:
-        L += _opencode_head(doc, notes)
+        L += _opencode_head(doc)
     else:
         L += [
             f"- transcripts read: {doc['transcripts_read']:,}; with a turn in the window: "
@@ -563,7 +570,7 @@ def render_md(doc: dict[str, Any], notes: Sequence[str] = ()) -> str:
     ]
     for model, m in doc["by_model"].items():
         L.append(
-            f"| {model} | {_share(m['turns'], turns)} | {_n(m['output_tokens'])} | "
+            f"| {md_text(model) if src else model} | {_share(m['turns'], turns)} | {_n(m['output_tokens'])} | "
             f"{_share(m['output_tokens'], t['output_tokens'])} | "
             f"{_n(m['uncached_input_tokens'])} | {_n(m['cache_read_input_tokens'])} |"
         )
@@ -595,6 +602,8 @@ def render_md(doc: dict[str, Any], notes: Sequence[str] = ()) -> str:
         L.append("- events: not known, since no turn in the window has a cache write")
     else:
         L += _recreation(rec, uncached_total)
+    if unwritten and ttl["turns_with_creation"]:
+        L.append(f"- no measurement for the turns among them of: {md_text(', '.join(unwritten))}")
     d = doc["distribution"]
     L += [
         "",
@@ -697,10 +706,10 @@ def main() -> None:
         opencode = opencode_source(args, env)
         census = opencode.census(args.since, until)
         extra = {"source": opencode.economics_block(census)}
-        notes = opencode.findings_without_place(census)
+        unwritten = opencode.models_without_cache_write(args.since, until)
         source: TranscriptSource = opencode
     else:
-        census, extra, notes = None, {}, []
+        census, extra, unwritten = None, {}, []
         if env is None and not args.claude_home:
             print(f"[FAIL] no environment named {args.env!r} and no --claude-home")
             sys.exit(1)
@@ -723,10 +732,13 @@ def main() -> None:
     if census is not None:
         if not opencode.knows_every_shape:  # a step without a time is one of the unknown
             doc["undated_records"] = None
-        notes += opencode_notes(doc, census)
+        doc["source"]["notes"] = [
+            *opencode.findings_without_place(census),
+            *opencode_notes(doc, census.sessions_in_progress, unwritten),
+        ]
     empty = doc["totals"]["turns"] == 0
-    if args.json or empty:
-        for note in notes:  # stdout has no place for them
+    if census is not None and (args.json or empty):
+        for note in doc["source"]["notes"]:
             print(note, file=sys.stderr)
     if empty:
         print(
@@ -737,7 +749,7 @@ def main() -> None:
     if args.json:
         print(json.dumps(doc, indent=2))
     else:
-        print(render_md(doc, notes))
+        print(render_md(doc, unwritten))
 
 
 if __name__ == "__main__":

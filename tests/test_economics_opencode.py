@@ -59,6 +59,16 @@ def notes(done: Any) -> list[str]:
     return [line for line in done.stderr.splitlines() if not line.startswith("[NOTE] data root ")]
 
 
+FLOOR = "[NOTE] a step cut short"
+WHOLE = "[NOTE] of the whole sessions read"
+UNWRITTEN = "[NOTE] no cache write"
+
+
+def openings(lines: list[str]) -> list[str]:
+    """Which of the notes that economics words itself these are, in order."""
+    return [o for line in lines for o in (FLOOR, WHOLE, UNWRITTEN) if line.startswith(o)]
+
+
 def classes(block: dict[str, Any]) -> tuple[int, ...]:
     """Input, output, cache read, cache creation and thinking."""
     return tuple(block[name] for name in CLASSES)
@@ -332,6 +342,7 @@ def test_the_document_is_the_claude_one_with_a_source(radar, store):
         "fork_copies_skipped": 0,
         "compaction": {"rows": 0, **dict.fromkeys(CLASSES, 0)},
         "unattributed": dict.fromkeys(CLASSES, 0),
+        "notes": source["notes"],
     }
 
 
@@ -378,11 +389,58 @@ def test_every_field_of_source_is_documented(radar, store):
 # ------------------------------------------------------- what the store cannot tell
 
 
-def test_a_store_with_nothing_odd_says_nothing_of_itself(radar, store):
-    store.session("ses_a", **totals(10, 1, 0, 0, 5))
-    store.assistant("ses_a", 5, tokens=usage(10, 1, write=5))
-    assert notes(run(radar, "--json")) == []
-    assert not re.search(r"\[(NOTE|WARN)\]", markdown(radar))
+def test_the_notes_are_the_same_in_the_three_places(radar, store):
+    store.session("ses_a", time_idle=None, **totals(500, 1, 0, 0, 0))
+    store.assistant("ses_a", 5, tokens=usage(10, 1))
+    store.message("ses_a", "a-new-type", 6, {})
+    done, printed = run(radar, "--json"), run(radar)
+    said = json.loads(done.stdout)["source"]["notes"]
+    assert notes(done) == said and len(said) == 5
+    assert [ln[2:] for ln in printed.stdout.splitlines() if ln[2:] in said] == said
+    assert notes(printed) == []
+
+
+def test_the_totals_are_always_called_a_floor(radar, store):
+    """The store has no tokens for a step that was cut short, and nothing of how many."""
+    assert openings(notes(run(radar))) == [FLOOR]  # no session at all
+    store.session("ses_a")
+    store.assistant("ses_a", 5, finish="error", error={"type": "aborted"})
+    done = run(radar)
+    assert (done.returncode, openings(notes(done))) == (1, [FLOOR])
+    store.assistant("ses_a", 6, tokens=usage(0, 0, write=5))
+    store.db.execute("UPDATE session_v2 SET tokens_cache_write = 5")
+    [said] = economics(radar)["source"]["notes"]
+    assert said.startswith(FLOOR) and "floor" in said
+
+
+def test_figures_of_whole_sessions_are_not_for_adding_up(radar, store):
+    """One session over three days gives its one compaction to the report of each."""
+    store.session("ses_a", **totals(5130, 300, 0, 0, 0))
+    store.message("ses_a", "compaction", 4, {"tokens": usage(5000, 300)})
+    for day in range(3):
+        store.assistant("ses_a", 5 + day, tokens=usage(10, 0), at=T0 + day * DAY)
+    for day in ("2026-12-19", "2026-12-20", "2026-12-21"):
+        source = economics(radar, window=("--since", day, "--until", day))["source"]
+        assert source["compaction"]["input_tokens"] == 5000
+        [said] = [line for line in source["notes"] if line.startswith(WHOLE)]
+        assert "inside the window or not" in said and "added up over several windows" in said
+        assert "1 compaction row(s) with 5,300 tokens, 100 tokens of no row" in said
+
+
+def test_a_compaction_alone_is_of_whole_sessions_too(radar, store):
+    store.session("ses_a", **totals(50, 0, 0, 0, 5))
+    store.assistant("ses_a", 5, tokens=usage(write=5))
+    store.message("ses_a", "compaction", 6, {"tokens": usage(50)})
+    assert openings(economics(radar)["source"]["notes"]) == [FLOOR, WHOLE]
+
+
+def test_rows_a_fork_copied_are_of_whole_sessions_too(radar, store):
+    store.session("ses_f", fork_session_id="ses_gone", **totals(0, 0, 0, 0, 5))
+    store.assistant("ses_f", 5, tokens=usage(10), id="msg_x_5", at=T0 - DAY)
+    store.assistant("ses_f", 6, tokens=usage(write=5))
+    doc = economics(radar)
+    assert openings(doc["source"]["notes"]) == [FLOOR, WHOLE]
+    assert "and 1 row(s) that forks had copied" in doc["source"]["notes"][1]
 
 
 def test_no_cache_write_is_not_called_a_measurement(radar, store):
@@ -390,20 +448,32 @@ def test_no_cache_write_is_not_called_a_measurement(radar, store):
     store.session("ses_a", **totals(20, 2, 0, 0, 0))
     store.assistant("ses_a", 5, tokens=usage(10, 1))
     store.assistant("ses_a", 6, tokens=usage(10, 1), at=T0 + 1000)
-    [said] = notes(run(radar, "--json"))
-    assert said.startswith("[NOTE] no turn in the window has a cache write")
-    printed = run(radar)
-    md = printed.stdout
-    assert said in md and notes(printed) == []
+    [said] = [ln for ln in economics(radar)["source"]["notes"] if ln.startswith(UNWRITTEN)]
+    assert "provider-a/model-a" in said and "no measurement" in said
+    md = markdown(radar)
     assert "- events: not known" in md and "0/1 (0.0%) of the turns k >= 2" not in md
+    assert "no measurement for the turns among them" not in md
 
 
-def test_a_session_in_progress_has_tokens_that_are_not_there_yet(radar, store):
+def test_a_model_that_reports_writes_does_not_hide_one_that_does_not(radar, store):
+    store.session("ses_a", **totals(30, 3, 0, 0, 5))
+    silent = {"id": "quiet", "providerID": "provider-b"}
+    store.assistant("ses_a", 4, tokens=usage(0, 0, write=7), model=silent, at=T0 - DAY)
+    store.assistant("ses_a", 5, tokens=usage(10, 1, write=5))
+    store.assistant("ses_a", 6, tokens=usage(10, 1), at=T0 + 1000)  # its model did write
+    store.assistant("ses_a", 7, tokens=usage(10, 1), model=silent, at=T0 + 2000)
+    [said] = [ln for ln in economics(radar)["source"]["notes"] if ln.startswith(UNWRITTEN)]
+    assert "provider-b/quiet" in said and "model-a" not in said
+    md = markdown(radar)
+    assert "0/2 (0.0%) of the turns k >= 2" in md
+    assert "- no measurement for the turns among them of: provider-b/quiet" in md
+
+
+def test_a_session_in_progress_is_counted(radar, store):
     store.session("ses_a", time_idle=None, **totals(10, 1, 0, 0, 5))
     store.assistant("ses_a", 5, tokens=usage(10, 1, write=5))
-    [said] = notes(run(radar, "--json"))
-    assert said.startswith("[NOTE] 1 of the sessions read was in progress")
-    assert said in markdown(radar)
+    said = economics(radar)["source"]["notes"]
+    assert len(said) == 2 and said[1].startswith("[NOTE] 1 of the sessions read was in progress")
 
 
 def test_what_the_reader_could_not_count_is_said_without_the_place(radar, store):
@@ -414,8 +484,8 @@ def test_what_the_reader_could_not_count_is_said_without_the_place(radar, store)
     store.idle("ses_a", 8)
     done = run(radar, "--json")
     said = notes(done)
-    assert said == [line[2:] for line in markdown(radar).splitlines() if line[2:] in said]
-    assert [line[: line.index("; ")] for line in said] == [
+    found = [line for line in said if not openings([line])]
+    assert [line[: line.index("; ")] for line in found] == [
         "[WARN] the opencode store holds 1 value(s) of a shape this engine does not know",
         "[NOTE] the opencode store holds 1 message row(s) whose data is not a JSON object",
         "[NOTE] in the opencode store the rows of 1 session(s) hold more tokens than the "
@@ -453,14 +523,14 @@ def test_a_window_without_a_turn_is_said_and_is_no_report(radar, store):
                 "2026-12-19 and 2026-12-19"
             ],
         )
-        said = "\n".join(notes(done))
-        assert "1 compaction row(s) with 43 tokens" in said
+        assert openings(notes(done)) == [FLOOR, WHOLE]
+        assert "1 compaction row(s) with 43 tokens, 17 tokens of no row" in notes(done)[-1]
 
 
 def test_an_empty_store_is_no_report(radar, store):
     done = run(radar)
     assert done.returncode == 1 and done.stdout.startswith("[WARN] read 0 transcript(s), ")
-    assert notes(done) == []
+    assert openings(notes(done)) == [FLOOR]
 
 
 # ---------------------------------------------------------------------- what gets out
@@ -486,6 +556,43 @@ def test_no_place_and_no_text_of_a_session_gets_out(radar, store):
                 for spelling in (str(path), path.as_posix(), json.dumps(str(path))[1:-1]):
                     assert spelling.lower() not in text.lower()
             assert "opencode.db" not in text
+
+
+@pytest.mark.parametrize("odd", ["2.2.5-dev", "2.2.5\n", "planted | text", "", "2..5", "\u0662.2"])
+def test_a_version_is_shown_only_in_its_own_form(radar, store, odd):
+    for id, version in (("ses_a", "2.2.5"), ("ses_b", odd), ("ses_c", "2.10")):
+        store.session(id, version=version)
+        store.assistant(id, 5, tokens=usage(10, 1))
+    assert economics(radar)["source"]["store_versions"] == ["(not shown)", "2.10", "2.2.5"]
+    assert "opencode versions (not shown), 2.10, 2.2.5\n" in markdown(radar)
+
+
+def test_a_models_name_is_shown_without_control_characters(radar, store):
+    store.session("ses_a", **totals(60, 0, 0, 0, 0))
+    names = [
+        ("p", "a\nb"),
+        ("p", "c\x1b[31m"),
+        ("p\u2028q", "d"),
+        ("p", "e\u202ef"),
+        ("p", "a|b_\u00e9"),
+    ]
+    for seq, (provider, id) in enumerate(names, 5):
+        model = {"providerID": provider, "id": id}
+        store.assistant("ses_a", seq, tokens=usage(10), model=model, at=T0 + seq)
+    doc = economics(radar)
+    turns = {name: m["turns"] for name, m in doc["by_model"].items()}
+    assert turns == {"p/(not shown)": 3, "(not shown)/d": 1, "p/a|b_\u00e9": 1}
+    md = markdown(radar)
+    assert "| p/a\\|b_\u00e9 | 1/5 (20.0%) |" in md and "a|b" not in md
+    assert "p/a|b_\u00e9" in "".join(doc["source"]["notes"])
+    assert all(line.isprintable() for line in doc["source"]["notes"])
+
+
+def test_a_models_id_that_is_a_path_is_printed_as_it_is(radar, store):
+    store.session("ses_a")
+    model = {"providerID": "local", "id": "/models/small.gguf"}
+    store.assistant("ses_a", 5, tokens=usage(10, 1), model=model)
+    assert list(economics(radar)["by_model"]) == ["local//models/small.gguf"]
 
 
 def test_the_store_is_only_read_and_nothing_is_written(radar, store):

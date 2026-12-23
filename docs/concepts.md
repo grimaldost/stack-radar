@@ -517,8 +517,9 @@ care is taken with an occasion and the opportunity matchers.
 
 `radar economics --source opencode` prints the document of `radar economics` from the same
 store, read the same way, chosen by the same two flags and refused in the same cases. It
-writes nothing, and unlike the field report it names neither the store nor any folder. The keys are those of the Claude Code
-document, and `schema_version` stays 1. A transcript is one session, and in particular:
+writes nothing, and unlike the field report it names neither the store nor the folder of a
+session. The keys are those of the Claude Code document, and `schema_version` stays 1. A
+transcript is one session, and in particular:
 
 - A turn is one step of the model that has tokens in the store and that the session made
   itself. A step that a fork copied is its source's turn. A step that the person stopped, or
@@ -528,7 +529,9 @@ document, and `schema_version` stays 1. A transcript is one session, and in part
   the field report, whether they have a turn in it or not.
 - A subagent's session is on the `sidechain` side, with its own id as `agent` and its main
   session's as `session_id`.
-- `by_model` is keyed `<provider>/<model>`.
+- `by_model` is keyed `<provider>/<model>`, as the store has them: the id of a local model can
+  be a path, and is printed. A provider or an id with a control character in it is
+  `(not shown)`, and so is a `store_versions` entry that is not digits and dots.
 - `ttl_breakdown` is missing on every turn, and all cache creation is under `unattributed` in
   `ttl`: opencode stores no time to live.
 - `malformed_lines` counts the assistant rows, in the whole store, whose data is not a JSON
@@ -541,32 +544,30 @@ reasoning. The document has output with it, as for Claude Code, and `thinking_to
 part of it.
 
 `source` has these keys. `kind`, `reader`, `read_at`, `store_versions`, `migrations` and
-`fork_copies_skipped` mean what they do in the field report, and two are its own, each with
-tokens by class:
+`fork_copies_skipped` mean what they do in the field report, and three are its own:
 
-- `compaction` has the compactions of the sessions read, in `rows`, and the tokens they used.
-  They are not turns.
+- `compaction` has the compactions of the sessions read, in `rows`, and the tokens they used,
+  by class. They are not turns.
 - `unattributed` is what the totals of the sessions read hold beyond their rows: the call that
   writes a session's title, and anything else opencode keeps no row of. It is given to no
   model.
+- `notes` has the `[NOTE]` and `[WARN]` lines on what the store leaves unknown and what the
+  reader could not count. The Markdown has them too, and they go to stderr with `--json` or
+  when the window has no turn.
 
-Neither is in any other figure. Both are of whole sessions, inside the window or not, so the
-same session gives them to the report of every day it reaches: do not add up the reports of
-several windows.
-
-What the store leaves unknown, and what the reader could not count, is said in `[NOTE]` and
-`[WARN]` lines. They are in the Markdown, and on stderr with `--json` or when the window has no
-turn. The losses:
+The tokens of `compaction` and `unattributed` are in no other figure. They and
+`fork_copies_skipped` are of whole sessions, inside the window or not, so a session gives them
+to the report of every day it reaches: do not add them up over several windows. The losses:
 
 - The meaning of the classes was measured with one provider, an OpenAI-compatible one. What the
   cache and reasoning tokens of another mean was not.
 - A class that a provider does not report is stored as 0, and no cache write other than 0 was
-  ever observed. When no turn of the window has one, the Markdown calls the re-creation events
-  not known; the document has the 0 that the rule gives, and the `[NOTE]` says that it is no
-  measurement.
+  ever observed. A `[NOTE]` names the models of the window without one, whose re-creation
+  figures are no measurement. The document has the 0 that the rule gives; the Markdown calls
+  the events not known when that holds for every model.
 - A step cut while the provider was answering, one still running and one whose process was
-  killed have no tokens in the store, and neither has the session's total. The figures are a
-  floor. A `[NOTE]` counts the sessions in progress; the steps cut short are not counted.
+  killed have no tokens in the store, and neither has the session's total. The totals are a
+  floor, which a `[NOTE]` always says. Another counts the sessions in progress; the steps cut short are not counted.
 - The time to live of a cache write does not exist, and the title's tokens have no turn.
 - `C0` of a fork is the context it took from its source, not a cold start.
 - Cost is not read, though opencode stores one: these are tokens, not prices.
