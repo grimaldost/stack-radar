@@ -893,17 +893,18 @@ def _turn(
     order: int,
     tally: _Tally,
 ) -> dict[str, Any] | None:
-    """One step of the model that used tokens, one that the person then stopped included.
+    """One step of the model that used tokens, however it ended: one that the person stopped
+    or the provider's filter blocked had used them, and the session's total holds them.
 
-    Tokens of a step the provider refused, that names no model or that has no time belong
-    to no turn, and are counted as a shape not known.
+    Tokens of a step that names no model or that has no time belong to no turn, and are
+    counted as a shape not known.
     """
     if fields is None:
         return None
     model = _dict(data.get("model"))
     provider, name = model.get("providerID"), model.get("id")
     named = isinstance(provider, str) and isinstance(name, str)
-    if not named or at is None or _error_type(data).startswith("provider."):
+    if not named or at is None:
         tally.unknown_shapes += 1
         return None
     return {"ts": at, "model": f"{provider}/{name}", "order": order, "fields": fields}

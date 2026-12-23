@@ -1173,10 +1173,20 @@ def test_a_turn_maps_the_stored_tokens(store):
 
 
 @pytest.mark.parametrize(
-    "error", [ABORTED, {"type": "a-new-type"}, {"type": ["provider."]}, {}, None]
+    "error",
+    [
+        ABORTED,
+        {"type": "provider.content-filter"},
+        {"type": "provider.invalid-request"},
+        {"type": "a-new-type"},
+        {"type": ["provider."]},
+        {},
+        None,
+    ],
 )
-def test_a_step_a_person_stopped_is_a_turn_when_it_has_tokens(store, error):
-    """The provider had finished it, and the session's total holds its tokens."""
+def test_a_step_that_ended_in_an_error_is_a_turn_when_it_has_tokens(store, error):
+    """A person stopped it, or the provider blocked what it had written: its tokens were
+    used, and the session's total holds them."""
     store.session("ses_a", tokens_input=2997, tokens_output=300, tokens_reasoning=30)
     stopped = tool("shell", "error")
     tokens = usage(2997, 300, 30)
@@ -1236,7 +1246,6 @@ def test_rows_that_are_no_turn(store):
         {"model": {"id": "model-a"}},
         {"model": {**MODEL, "id": 7}},
         {"model": "model-a"},
-        {"finish": "error", "error": {"type": "provider.invalid-request"}},
         {"tokens": [1]},
     ],
 )
