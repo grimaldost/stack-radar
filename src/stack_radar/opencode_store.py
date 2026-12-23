@@ -20,8 +20,9 @@ each a list of what is allowed:
 Everything is read in one transaction, so all of it is of the same instant.
 
 WHAT MAY BE SAID. A refusal and a finding give counts and names of this module's own, never
-a value read from the store. The one exception is what a new opencode version needs, the
-ids of the migrations not known here, and only those that have the form of one.
+a value read from the store, whatever error a refusal comes from. The one exception is what
+a new opencode version needs, the ids of the migrations not known here, and only those that
+have the form of one.
 
 WHAT IS COUNTED. The decoders below are pure. Where a row cannot be read as one of the
 shapes measured in opencode 2.2.5 it is not guessed at: it is left out and counted, in
@@ -280,55 +281,51 @@ def _read(path: Path) -> _Rows:
     """Read a store at one instant and close it, or refuse it.
 
     The only function that touches a connection, which is a local of it. The shape is
-    checked before any session is read, and no error of SQLite's is chained to a refusal.
+    checked before any session is read. `open_store` makes a refusal of any other error.
     """
     schema: list[tuple[Any, ...]] = []
-    try:
-        with closing(
-            sqlite3.connect(f"file:{quote(path.as_posix())}?mode=ro", uri=True, timeout=5)
-        ) as connection:
-            connection.set_authorizer(_authorize)
-            connection.text_factory = _text
+    with closing(
+        sqlite3.connect(f"file:{quote(path.as_posix())}?mode=ro", uri=True, timeout=5)
+    ) as connection:
+        connection.set_authorizer(_authorize)
+        connection.text_factory = _text
 
-            def ask(name: str) -> list[tuple[Any, ...]]:
-                statement = STATEMENTS[name]
-                program = connection.execute(f"EXPLAIN {statement.text}").fetchall()
-                if _strays(statement, program, schema):
-                    what = f"the statement {name!r} opens something other than its table"
-                    raise _another_shape(path, what)
-                return connection.execute(statement.text).fetchall()
+        def ask(name: str) -> list[tuple[Any, ...]]:
+            statement = STATEMENTS[name]
+            program = connection.execute(f"EXPLAIN {statement.text}").fetchall()
+            if _strays(statement, program, schema):
+                what = f"the statement {name!r} opens something other than its table"
+                raise _another_shape(path, what)
+            return connection.execute(statement.text).fetchall()
 
-            ask("read only")
-            ask("begin")
-            schema = ask("schema")
-            read_at = dt.datetime.now(dt.UTC)
-            if missing := _missing(schema):
-                raise _another_shape(path, ", ".join(missing))
-            tables = {name for _, name, *_ in schema}
-            present = [t for t in (*_REQUIRED, *_UNREAD) if t in tables]
-            for table in present:
-                columns = {row[1] for row in ask(f"columns of {table}")}
-                missing += [f"no column {table}.{c}" for c in READABLE[table] if c not in columns]
-            if missing:
-                raise _another_shape(path, ", ".join(missing))
-            migrations = frozenset(id for (id,) in ask("migrations"))
-            if unknown := migrations.difference(KNOWN_MIGRATIONS):
-                raise StoreRefused(
-                    f"[FAIL] the opencode store at {path} has unknown store migrations: "
-                    f"{_named(unknown)}; this engine reads opencode 2.2.5's store"
-                )
-            if any(ask(f"any row of {table}") for table in _UNREAD if table in present):
-                raise StoreRefused(
-                    f"[FAIL] the opencode store at {path} has rows in session_part or event, "
-                    "which this engine does not read"
-                )
-            sessions = [_SessionRow(*row) for row in ask("sessions")]
-            messages = [_MessageRow(*row) for row in ask("messages")]
-            ask("commit")
-            return _Rows(read_at, migrations, sessions, messages)
-    except sqlite3.Error as exc:
-        said = _sqlite_says(exc)
-    raise StoreRefused(f"[FAIL] cannot read the opencode store at {path}: {said}")
+        ask("read only")
+        ask("begin")
+        schema = ask("schema")
+        read_at = dt.datetime.now(dt.UTC)
+        if missing := _missing(schema):
+            raise _another_shape(path, ", ".join(missing))
+        tables = {name for _, name, *_ in schema}
+        present = [t for t in (*_REQUIRED, *_UNREAD) if t in tables]
+        for table in present:
+            columns = {row[1] for row in ask(f"columns of {table}")}
+            missing += [f"no column {table}.{c}" for c in READABLE[table] if c not in columns]
+        if missing:
+            raise _another_shape(path, ", ".join(missing))
+        migrations = frozenset(id for (id,) in ask("migrations"))
+        if unknown := migrations.difference(KNOWN_MIGRATIONS):
+            raise StoreRefused(
+                f"[FAIL] the opencode store at {path} has unknown store migrations: "
+                f"{_named(unknown)}; this engine reads opencode 2.2.5's store"
+            )
+        if any(ask(f"any row of {table}") for table in _UNREAD if table in present):
+            raise StoreRefused(
+                f"[FAIL] the opencode store at {path} has rows in session_part or event, "
+                "which this engine does not read"
+            )
+        sessions = [_SessionRow(*row) for row in ask("sessions")]
+        messages = [_MessageRow(*row) for row in ask("messages")]
+        ask("commit")
+        return _Rows(read_at, migrations, sessions, messages)
 
 
 def _text(raw: bytes) -> str | bytes:
@@ -361,9 +358,9 @@ _FIXED_MESSAGES = frozenset(
 )
 
 
-def _sqlite_says(exc: sqlite3.Error) -> str:
+def _error_says(exc: Exception) -> str:
     """SQLite's message when it is a fixed one, else only the kind of error."""
-    if str(exc) in _FIXED_MESSAGES:
+    if isinstance(exc, sqlite3.Error) and str(exc) in _FIXED_MESSAGES:
         return str(exc)
     return f"{type(exc).__name__} {getattr(exc, 'sqlite_errorname', '')}".strip()
 
@@ -512,7 +509,23 @@ class _Message:
 
 
 def open_store(path: Path) -> StoreSnapshot:
-    """Everything the engine reads of the opencode store at `path`, or StoreRefused."""
+    """Everything the engine reads of the opencode store at `path`, or StoreRefused.
+
+    An error of any type can carry the store's text: a schema name that is not UTF-8 makes
+    Python fail on SQLite's message about it, with the message in the error. So each one
+    becomes a refusal that gives its type, and is raised out of the handler, where nothing
+    is chained to it.
+    """
+    try:
+        return _snapshot(path)
+    except StoreRefused:
+        raise
+    except Exception as exc:
+        said = _error_says(exc)
+    raise StoreRefused(f"[FAIL] cannot read the opencode store at {path}: {said}")
+
+
+def _snapshot(path: Path) -> StoreSnapshot:
     rows = _read(path)
     if what := _uncountable(rows):
         raise _another_shape(path, what)
@@ -725,11 +738,19 @@ def _is_copy(
     return by_id
 
 
+# JSON can spell one half of a surrogate pair, as text cut inside an emoji leaves it. No file
+# can be written with it, so it is replaced.
+_MAYBE_HALF = re.compile(r"\\u[dD][89a-fA-F]")
+
+
 def _json_object(raw: object) -> dict[str, Any] | None:
     if not isinstance(raw, str):
         return None
     try:
         value = json.loads(raw)
+        if _MAYBE_HALF.search(raw):
+            whole = json.dumps(value, ensure_ascii=False).encode("utf-8", "replace")
+            value = json.loads(whole)
     except (ValueError, RecursionError):
         return None
     return value if isinstance(value, dict) else None

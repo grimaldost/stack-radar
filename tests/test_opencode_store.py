@@ -462,6 +462,90 @@ def test_a_schema_edited_by_hand_is_refused(store, change, said):
     assert assert_silent(store).endswith(said)
 
 
+def test_a_schema_name_that_is_not_utf8_is_refused(store):
+    """SQLite quotes the name in its message, and Python cannot decode the message."""
+    store.db.execute("CREATE TABLE odd (a)")
+    name = f"CAST(X'FF' || '{PLANTED}' AS TEXT)"
+    rewrite_schema(
+        store,
+        f"UPDATE sqlite_master SET sql = 'CREATE TABLE x(', name = {name}, tbl_name = {name}"
+        " WHERE name = 'odd'",
+    )
+    assert assert_silent(store) == (
+        f"[FAIL] cannot read the opencode store at {store.path}: UnicodeDecodeError"
+    )
+
+
+class Unforeseen(Exception):
+    """An error of a type the module has not heard of."""
+
+
+ERRORS = [
+    UnicodeDecodeError("utf-8", PLANTED.encode(), 0, 1, "invalid start byte"),
+    OverflowError(PLANTED),
+    MemoryError(PLANTED),
+    Unforeseen(PLANTED),
+]
+
+
+def assert_refused_by_type(store: OpencodeStore, error: BaseException) -> None:
+    said = f"[FAIL] cannot read the opencode store at {store.path}: {type(error).__name__}"
+    assert assert_silent(store) == said
+    with pytest.raises(StoreRefused) as caught:
+        open_store(store.path)
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+
+
+@pytest.mark.parametrize("error", ERRORS, ids=lambda e: type(e).__name__)
+@pytest.mark.parametrize("where", ["main.sqlite_master", "main.session_message"])
+def test_any_error_while_the_store_is_read_is_a_refusal(store, spy, error, where):
+    def fail(sql: str) -> None:
+        if where in sql:
+            raise error
+
+    Spy.before = fail
+    assert_refused_by_type(store, error)
+
+
+@pytest.mark.parametrize("error", ERRORS, ids=lambda e: type(e).__name__)
+def test_any_error_while_the_rows_are_decoded_is_a_refusal(store, monkeypatch, error):
+    def fail(*_: object) -> None:
+        raise error
+
+    store.session("ses_a")
+    store.assistant("ses_a", 1, tool("read"))
+    monkeypatch.setattr(opencode_store, "_calls", fail)
+    assert_refused_by_type(store, error)
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit])
+def test_a_person_who_stops_the_reading_stops_it(store, spy, monkeypatch, stop):
+    def fail(*_: object) -> None:
+        raise stop
+
+    Spy.before = fail
+    with pytest.raises(stop):
+        open_store(store.path)
+    Spy.before = None
+    store.session("ses_a")
+    store.assistant("ses_a", 1)
+    monkeypatch.setattr(opencode_store, "_calls", fail)
+    with pytest.raises(stop):
+        open_store(store.path)
+
+
+def test_half_a_character_in_a_row_is_replaced(store):
+    """JSON can spell half of a pair of surrogates, and no file can be written with one."""
+    halves = tool("a\ud83d", input={"command": ["\ude00b", "\U0001f600"]})
+    store.session("ses_a")
+    store.assistant("ses_a", 1, halves, tokens=usage(1, 1), model={**MODEL, "id": "m\ud83d"})
+    snapshot = open_store(store.path)
+    [call] = snapshot.calls["ses_a"]
+    assert (call.name, call.input) == ("a?", {"command": ["?b", "\U0001f600"]})
+    assert snapshot.turns["ses_a"][0]["model"] == "provider-a/m?"
+    assert (snapshot.malformed, snapshot.unknown_shapes) == (0, 0)
+
+
 def test_a_planted_migration_id_is_counted_and_not_shown(store):
     known_form = "20270101000000_a_new-table"
     for planted in (

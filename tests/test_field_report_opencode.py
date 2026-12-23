@@ -537,6 +537,12 @@ def test_a_store_the_reader_refuses_ends_the_command_with_its_line(radar, store,
     assert not (radar.root / "field").exists()
 
 
+def test_a_name_with_half_a_character_is_still_reported(radar, store):
+    session(store, "ses_a", tool("widget_\ud83d"))
+    assert report(radar)["invocations"][0]["tool"] == "widget_?"
+    assert "widget_?" in written(radar)["md"]
+
+
 # ----------------------------------------------------------------- where the store is
 
 
