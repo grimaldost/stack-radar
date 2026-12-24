@@ -12,6 +12,38 @@ the field report or the gate's exit code sees.
 
 ## [Unreleased]
 
+### Fixed
+
+- `radar field --source opencode` no longer reports as fully seen an entry whose `match` globs
+  are all names of Claude Code's (`mcp__...`) and which also has a `match_skill` or a
+  `match_command`. opencode has another name for those tools, so their calls were missing from the
+  counts without a word, and the report went on to list a tool that had been called as never used,
+  to call a threshold not met, and to call a zero the finding. Now a `[WARN]` names the globs,
+  says that the counts are a floor and says what to add, and `source.claude_only_matchers` lists
+  them. `metrics.exposure.unused`, `metrics.taken_ratio` and
+  `metrics.sessions_with_use_among_opportunity` are `null`, a `min_` threshold that is not reached
+  reads `unevaluated`, a zero settles nothing, and a use that looks rare is not flagged. The same
+  holds for `opportunity_match` beside its own skill and command matchers: the occasions seen are
+  a floor, and there is no ratio over them. When all the opportunity matchers are names of Claude
+  Code's, `metrics.sessions_with_use_among_opportunity` is now `null` too, where it was 0.
+  **(consumer-affecting)**
+- In the same report, whether opencode can have such a name is now read from the whole store, for
+  these entries and for those with no other matcher: the rule is lifted when the store holds, at
+  any date, a call that one of the globs meets and that succeeded. Before, an entry with no other
+  matcher looked at its window only, and took a call that opencode had refused, because no tool
+  has that name, for a use that settled the rest. Where the rule is lifted, the `[WARN]` is not
+  given either, and `source.claude_only_matchers` is empty. The warnings that 0.6.0 gave now say
+  that no tool in opencode has such a name, not that no call carries one, since a refused call
+  does. **(consumer-affecting)**
+- In the same report, `max_error_rate` reads `unevaluated` whenever some calls could not be seen,
+  also for the causes that 0.6.0 knew, such as an `execute` call without its list: a rate over part
+  of the calls settles no maximum. The Markdown no longer says "Nowhere", or that no tool was
+  invoked, when it can only say that none was seen. **(consumer-affecting)**
+
+No count of calls or sessions changes, and no report on Claude Code. An entry with a `match` glob
+in Claude Code's spelling beside one that is no such name is still reported as if every call had
+been seen; `docs/concepts.md` says what that leaves out.
+
 ## [0.6.0] - 2026-12-23
 
 Released as a minor and not patch, because a reader can see new things: a variant of the field

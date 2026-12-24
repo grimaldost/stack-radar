@@ -73,6 +73,7 @@ class OpencodeCensus:
     fork_copies_skipped: int  # rows
     unlisted_calls: int  # `execute` calls in the window without the list of what they called
     own_namespace_calls: Mapping[str, int]  # what the others called there, by namespace
+    held_names: frozenset[str]  # of the calls of the whole store that succeeded, copies too
     findings: list[str]  # about the whole store
     transcripts_excluded_by_timestamp: int = 0
     dated_by_mtime: int = 0
@@ -92,6 +93,15 @@ class OpencodeSource:
         self._store = open_store(db)
         self._labels = {s.id: s.label for s in self._store.sessions}
         self._ends = {s.id: self._end(s) for s in self._store.sessions}
+        # A call is stored under the name the model typed, before opencode refuses one whose tool
+        # does not exist. So a call that failed, or has no result, shows no tool of that name.
+        self._held_names = frozenset(
+            call.name
+            for held in (self._store.calls, self._store.replayed)
+            for calls in held.values()
+            for call in calls
+            if call.is_error is False
+        )
 
     def info(self) -> SourceInfo:
         """`extra` is what holds whatever the window; the rest of a report's `source` is
@@ -146,6 +156,7 @@ class OpencodeSource:
             fork_copies_skipped=sum(store.fork_copies[s.id] for s in scanned),
             unlisted_calls=sum(call.unlisted for call in in_window),
             own_namespace_calls=Counter(name for call in in_window for name in call.own_namespaces),
+            held_names=self._held_names,
             findings=self._findings(),
         )
 

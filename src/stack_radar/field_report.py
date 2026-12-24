@@ -141,6 +141,9 @@ class Matchers(NamedTuple):
     def declared(self) -> bool:
         return bool(self.tool or self.skill or self.command)
 
+    def only_tools(self) -> bool:
+        return not (self.skill or self.command)
+
 
 EMPTY = Matchers([], [], [])
 
@@ -200,11 +203,10 @@ def matcher_needles(m: Matchers) -> set[str]:
 
 
 def unseen_matchers(m: Matchers) -> list[str]:
-    """The globs of `m` when no call in an opencode store can meet any of them, else none. A
-    matcher can name one of Claude Code's own tools (`NotebookEdit`), so its plain names count
-    as well as its MCP ones, unless opencode has a tool that the glob matches."""
-    if m.skill or m.command:
-        return []
+    """The tool-name globs of `m` when each is a name that only Claude Code uses, else none,
+    whatever its skill and command globs are. A matcher can name one of Claude Code's own tools
+    (`NotebookEdit`), so its plain names count as well as its MCP ones, unless opencode has a
+    tool that the glob matches."""
     for g in m.tool:
         own_tool = re.fullmatch(r"[A-Z][A-Za-z]*", g)
         if not (g.startswith("mcp__") or own_tool) or any(matches(n, [g]) for n in OPENCODE_TOOLS):
@@ -224,13 +226,19 @@ class Hidden(NamedTuple):
 
     unlisted: int  # `execute` calls without the list of what they called
     namespaces: dict[str, int]  # calls in opencode's own namespaces, where a server can be too
+    claude_names: list[str]  # its tool-name globs, when only Claude Code has such names
 
     def __bool__(self) -> bool:
-        return bool(self.unlisted or self.namespaces)
+        return bool(self.unlisted or self.namespaces or self.claude_names)
 
     def why(self) -> str:
         """What is not known, as a clause."""
         said = []
+        if self.claude_names:
+            said.append(
+                f"no tool in opencode has a name like {self.claude_globs()}, which only Claude "
+                "Code uses"
+            )
         if self.unlisted:
             said.append(f"the tools called inside {self.unlisted} `execute` call(s) are not known")
         if self.namespaces:
@@ -241,16 +249,62 @@ class Hidden(NamedTuple):
             )
         return " and ".join(said)
 
+    def claude_globs(self) -> str:
+        return " or ".join(f"`{g}`" for g in self.claude_names)
+
 
 def hidden_from(m: Matchers, census: OpencodeCensus | None) -> Hidden:
+    """A server can be named so that its tools read like Claude Code's. A store that holds such
+    a call, one that succeeded, shows that these globs can be met there, and what they did not
+    meet was not made."""
     if census is None or not m.tool:
-        return Hidden(0, {})
+        return Hidden(0, {}, [])
+    claude_names = unseen_matchers(m)
+    if any(matches(n, claude_names) for n in census.held_names):
+        claude_names = []
     met = {
         name: count
         for name, count in census.own_namespace_calls.items()
         if any(could_meet(g, f"{name}_") for g in m.tool)
     }
-    return Hidden(census.unlisted_calls, met)
+    return Hidden(census.unlisted_calls, met, claude_names)
+
+
+def claude_names_finding(
+    name: str, m: Matchers, hidden: Hidden, *, occasions: bool = False
+) -> list[str]:
+    """What an opencode report warns of globs that are Claude Code's names: that a zero is no
+    evidence, or, beside a matcher that opencode calls can meet, that the counts are a floor."""
+    if not hidden.claude_names:
+        return []
+    key = "opportunity_match" if occasions else "match"
+    if not m.only_tools():
+        finding = (
+            f"[WARN] {name}: every [telemetry].{key} glob is a name of Claude Code's "
+            f"({hidden.claude_globs()}), which no tool has in opencode; calls of those tools under "
+            "their opencode names are not in the counts here, which are a floor - add the opencode "
+            f"spelling, <server>_<tool> for an MCP tool, to [telemetry].{key}"
+        )
+    elif occasions:
+        finding = (
+            f"[WARN] {name}: every opportunity matcher is a name of Claude Code's (such as "
+            "mcp__...), which no tool has in opencode; finding no occasion here is not evidence "
+            "- add the opencode spelling, <server>_<tool> for an MCP tool, to "
+            "[telemetry].opportunity_match"
+        )
+    elif all(g.startswith("mcp__") for g in hidden.claude_names):
+        finding = (
+            f"[WARN] {name}: every matcher is a Claude Code MCP name (mcp__...), which no "
+            "tool has in opencode; a zero here is not evidence - add the opencode spelling "
+            "<server>_<tool> to [telemetry].match"
+        )
+    else:
+        finding = (
+            f"[WARN] {name}: every matcher is a name of Claude Code's (such as mcp__...), which "
+            "no tool has in opencode; a zero here is not evidence - add the opencode spelling, "
+            "<server>_<tool> for an MCP tool, to [telemetry].match"
+        )
+    return [finding]
 
 
 # POSIX shells whose script operand is an identity. PowerShell, pwsh and cmd are out of scope.
@@ -1035,6 +1089,7 @@ def fmt_rate(num: int, den: int) -> str:
 def opportunity_section(d: dict) -> list[str]:
     """Opportunity vs use: the salience read-out, or the reason there isn't one."""
     m = d["metrics"]
+    hidden: Hidden | None = d.get("_hidden_occasions")
     occasions = Matchers(
         d.get("opportunity_match") or [],
         d.get("opportunity_match_skill") or [],
@@ -1104,15 +1159,15 @@ def opportunity_section(d: dict) -> list[str]:
             f"| {md_code(t['tool'])} | {t['invocations']} | {t['sessions']} |"
             for t in m["opportunity_tools"]
         ]
-    elif d.get("source") and unseen_matchers(occasions):
+    elif hidden and hidden.claude_names and occasions.only_tools():
         L.append(
             "No opportunity tool was seen in the window, and none could be: every matcher is a "
-            "name of Claude Code's, which no opencode call carries, so this source cannot tell "
+            "name of Claude Code's, which no tool has in opencode, so this source cannot tell "
             "whether an occasion arose."
         )
-    elif d.get("_hidden_occasions"):
+    elif hidden:
         L.append(
-            f"No opportunity tool was seen in the window, but {d['_hidden_occasions']}, so this "
+            f"No opportunity tool was seen in the window, but {hidden.why()}, so this "
             "source cannot tell whether an occasion arose."
         )
     else:
@@ -1173,6 +1228,7 @@ def store_lines(src: dict) -> list[str]:
 def render_md(d: dict) -> str:
     w, sc, m = d["window"], d["scan"], d["metrics"]
     src = d.get("source")  # absent from a report on Claude Code
+    hidden: Hidden | None = d.get("_hidden_uses")
     L: list[str] = [
         f"# Field report - {d['tool']}",
         "",
@@ -1282,6 +1338,11 @@ def render_md(d: dict) -> str:
                 f"{t['errors']} | {t['median_ms'] if t['median_ms'] is not None else '-'} | "
                 f"{t['p90_ms'] if t['p90_ms'] is not None else '-'} |"
             )
+    elif hidden:
+        L.append(
+            f"No call that these matchers meet was seen in the window, but {hidden.why()}, so "
+            "whether there was one is not known."
+        )
     else:
         L.append("No individual tool under these matchers was invoked in the window.")
     L.append("")
@@ -1325,6 +1386,10 @@ def render_md(d: dict) -> str:
     if m["slugs"]:
         L += ["| project slug | invocations |", "|---|---|"]
         L += [f"| {md_code(s['slug'])} | {s['invocations']} |" for s in m["slugs"]]
+    elif hidden:
+        L.append(
+            "No call was seen, so there is no place to show; whether there was one is not known."
+        )
     else:
         L.append("Nowhere.")
     L.append("")
@@ -1514,9 +1579,6 @@ class Plan:
     # The raw-bytes prescan. Empty means no prescan: every transcript is streamed.
     byte_needles: list[bytes]
 
-    # On `--source opencode`: the use matchers when no call there can meet any of them, and
-    # the opportunity matchers likewise.
-    claude_only: list[str] = dataclasses.field(default_factory=list)
     index: Census | None = None
     seen_ids: set[str] = dataclasses.field(default_factory=set)
     opportunity_seen_ids: set[str] = dataclasses.field(default_factory=set)
@@ -1818,27 +1880,6 @@ def prepare_tool(
 
     globs = list(match)
     use = Matchers(globs, skill_globs, command_globs)
-    claude_only = unseen_matchers(use) if opencode else []
-    if claude_only and all(g.startswith("mcp__") for g in claude_only):
-        findings.append(
-            f"[WARN] {name}: every matcher is a Claude Code MCP name (mcp__...), which no "
-            "opencode call carries; a zero here is not evidence - add the opencode spelling "
-            "<server>_<tool> to [telemetry].match"
-        )
-    elif claude_only:
-        findings.append(
-            f"[WARN] {name}: every matcher is a name of Claude Code's (such as mcp__...), which "
-            "no opencode call carries; a zero here is not evidence - add the opencode spelling, "
-            "<server>_<tool> for an MCP tool, to [telemetry].match"
-        )
-    unseen = unseen_matchers(opportunity) if opencode else []
-    if unseen:
-        findings.append(
-            f"[WARN] {name}: every opportunity matcher is a name of Claude Code's (such as "
-            "mcp__...), which no opencode call carries; finding no occasion here is not evidence "
-            "- add the opencode spelling, <server>_<tool> for an MCP tool, to "
-            "[telemetry].opportunity_match"
-        )
     # Prescan needles are a SUPERSET filter: a transcript is parsed only if its raw bytes
     # contain one. A command glob's needle is the executable name itself, which appears
     # inside input.command, so the same mechanism finds it.
@@ -1890,7 +1931,6 @@ def prepare_tool(
         until=until,
         needles=needles,
         byte_needles=byte_needles,
-        claude_only=list(dict.fromkeys([*claude_only, *unseen])),
     )
 
 
@@ -1938,15 +1978,17 @@ def finish_tool(
         i.pop("_ts", None)
     for i in chances_in_window:
         i.pop("_ts", None)
-    # What an opencode store may not show: a use no matcher could meet there, and calls made
-    # inside `execute`. With either, a tool that was not seen is not known to be unused, and a
-    # zero is no measurement.
-    unseen_use = bool(opencode and not in_window and unseen_matchers(plan.use))
+    # What an opencode store may not show: calls that the entry names only as Claude Code does,
+    # and calls made inside `execute`. With either, a tool that was not seen is not known to be
+    # unused, and a zero is no measurement.
     hidden_uses = hidden_from(plan.use, opencode)
     hidden_occasions = hidden_from(opportunity, opencode)
-    zero_unknown = not in_window and bool(unseen_use or hidden_uses)
+    zero_unknown = not in_window and bool(hidden_uses)
     # Whether an occasion was taken: 0, or a ratio of 0.0, would say that it was not.
-    taken_unknown = bool(unseen_use or hidden_uses or hidden_occasions)
+    taken_unknown = bool(hidden_uses or hidden_occasions)
+    findings += claude_names_finding(name, plan.use, hidden_uses)
+    findings += claude_names_finding(name, opportunity, hidden_occasions, occasions=True)
+    claude_only = list(dict.fromkeys([*hidden_uses.claude_names, *hidden_occasions.claude_names]))
     # The scan's wall clock plus this entry's own work up to here. After a shared pass
     # the scan's share is the whole window's pass, so the reports of one --all command
     # carry about the same figure.
@@ -2006,11 +2048,7 @@ def finish_tool(
         "declared": list(declared) if declared else None,
         "used": sorted(used_leaves),
         "unused": (
-            None
-            if unseen_use or hidden_uses
-            else sorted(declared_leaves - used_leaves)
-            if declared
-            else []
+            None if hidden_uses else sorted(declared_leaves - used_leaves) if declared else []
         ),
         "undeclared_used": sorted(used_leaves - declared_leaves) if declared else [],
     }
@@ -2168,11 +2206,14 @@ def finish_tool(
             want, got = px[key], metrics[metric]
             if got is None:
                 verdict, detail = "unevaluated", f"no data for {metric}"
-            elif (got >= want) if op == "ge" else (got <= want):
+            # A count that is a floor can reach a minimum. A rate over some of the calls is no
+            # bound for the rate over all of them, so it cannot keep to a maximum.
+            elif (got >= want) if op == "ge" else (got <= want and not hidden_uses):
                 verdict, detail = "met", f"{metric}={got} vs {key}={want}"
-            elif op == "ge" and (unseen_use or hidden_uses):
+            elif hidden_uses:
                 verdict = "unevaluated"
-                detail = f"{metric} is not known: {got} seen, and this source cannot show the rest"
+                seen = f"{got} seen" if op == "ge" else f"{got} over the calls that were seen"
+                detail = f"{metric} is not known: {seen}, and this source cannot show the rest"
             else:
                 verdict, detail = "NOT met", f"{metric}={got} vs {key}={want}"
             checks.append({"check": key, "verdict": verdict, "detail": detail})
@@ -2207,10 +2248,10 @@ def finish_tool(
         # also_runs_in belongs here as much as in the thin-surface branch below, and was
         # consulted only there: an entry that runs entirely inside git hooks or CI reads
         # ZERO here, which is the strongest possible version of the same false conclusion.
-        if unseen_use:
+        if hidden_uses.claude_names and plan.use.only_tools():
             parts.append(
-                "The entry's matchers are all names of Claude Code's, which no opencode call "
-                "carries, so this source cannot tell whether the tool was used, and every reading "
+                "The entry's matchers are all names of Claude Code's, which no tool has in "
+                "opencode, so this source cannot tell whether the tool was used, and every reading "
                 "stays open."
             )
         elif zero_unknown:
@@ -2228,10 +2269,10 @@ def finish_tool(
                 f"{', '.join(also_runs_in)} - so reading (2) is already excluded and the "
                 "zero measures reach, not use."
             )
-        if opencode and unseen_matchers(opportunity) and not opportunity_sessions:
+        if hidden_occasions.claude_names and opportunity.only_tools() and not opportunity_sessions:
             parts.append(
                 "The entry's opportunity matchers are all names of Claude Code's, which no "
-                "opencode call carries, so this source cannot tell whether an occasion arose, and "
+                "tool has in opencode, so this source cannot tell whether an occasion arose, and "
                 "reading (1) stays open."
             )
         elif hidden_occasions and not opportunity_sessions:
@@ -2447,7 +2488,7 @@ def finish_tool(
         "ring": tool.get("ring"),
         "environment": args.env,
         **(
-            {"claude_home": None, "source": source_block(info, opencode, plan.claude_only)}
+            {"claude_home": None, "source": source_block(info, opencode, claude_only)}
             if opencode
             else {"claude_home": str(info.location)}
         ),
@@ -2537,7 +2578,9 @@ def finish_tool(
     # LF on every OS, like every tracked file the engine writes: CRLF would show each
     # report as modified on Windows until it is staged.
     written = {
-        md_path: _redact(render_md({**shown, "_hidden_occasions": hidden_occasions.why()})),
+        md_path: _redact(
+            render_md({**shown, "_hidden_uses": hidden_uses, "_hidden_occasions": hidden_occasions})
+        ),
         json_path: _redact(json.dumps(doc, indent=2) + "\n"),
     }
     if inside_root is not None:
