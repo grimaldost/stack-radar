@@ -12,6 +12,13 @@ the field report or the gate's exit code sees.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-24
+
+Released as a patch and not a minor, because it corrects what one report says and adds nothing:
+no command, flag, profile key or report key is new, and no count changes. The `null` and
+`unevaluated` it gives to more entries are values that 0.6.0 already gave for other causes. Only
+`radar field --source opencode` changes; every report on Claude Code is the same.
+
 ### Fixed
 
 - `radar field --source opencode` no longer reports as fully seen an entry whose `match` globs
