@@ -394,8 +394,8 @@ def test_errors_latency_and_calls_that_did_not_end(radar, store):
 
 
 CLAUDE_ONLY = (
-    "[WARN] widget: every matcher is a Claude Code MCP name (mcp__...), which no opencode call "
-    "carries; a zero here is not evidence - add the opencode spelling <server>_<tool> to "
+    "[WARN] widget: every matcher is a Claude Code MCP name (mcp__...), which no tool has in "
+    "opencode; a zero here is not evidence - add the opencode spelling <server>_<tool> to "
     "[telemetry].match"
 )
 
@@ -413,12 +413,14 @@ def test_an_entry_with_only_claude_mcp_names_says_its_zero_is_no_evidence(radar,
     "matchers",
     [
         'match = ["mcp__widget__*", "widget_*"]',
-        'match = ["mcp__widget__*"]\nmatch_skill = ["widget:*"]',
-        'match = ["mcp__widget__*"]\nmatch_command = ["widget"]',
+        'match = ["mcp__widget__*", "widget_*"]\nmatch_skill = ["widget:*"]',
         'match_skill = ["widget:*"]',
+        'match_command = ["widget"]',
     ],
 )
-def test_an_entry_with_a_matcher_opencode_can_meet_is_not_warned_about(radar, store, matchers):
+def test_an_entry_with_a_tool_name_opencode_can_meet_or_none_is_not_warned_about(
+    radar, store, matchers
+):
     radar.tool("widget", entry(matchers))
     session(store, "ses_a")
     doc = report(radar)
@@ -427,7 +429,7 @@ def test_an_entry_with_a_matcher_opencode_can_meet_is_not_warned_about(radar, st
 
 OCCASIONS_CLAUDE_ONLY = (
     "[WARN] widget: every opportunity matcher is a name of Claude Code's (such as mcp__...), "
-    "which no opencode call carries; finding no occasion here is not evidence - add the opencode "
+    "which no tool has in opencode; finding no occasion here is not evidence - add the opencode "
     "spelling, <server>_<tool> for an MCP tool, to [telemetry].opportunity_match"
 )
 NEVER_AROSE = "never arose"
@@ -463,8 +465,8 @@ def test_both_kinds_of_matcher_are_listed_once_and_warned_about_apart(radar, sto
     "occasions",
     [
         'opportunity_match = ["mcp__web__*", "web_*"]',
-        'opportunity_match = ["mcp__web__*"]\nopportunity_match_skill = ["web:*"]',
-        'opportunity_match = ["mcp__web__*"]\nopportunity_match_command = ["curl"]',
+        'opportunity_match = ["mcp__web__*", "web_*"]\nopportunity_match_command = ["curl"]',
+        'opportunity_match_skill = ["web:*"]\nopportunity_match_command = ["curl"]',
         'opportunity_match = ["webfetch"]',
     ],
 )
@@ -546,8 +548,8 @@ def test_a_use_this_source_could_show_keeps_the_ratio_and_the_note(radar, store)
 
 
 PLAIN_CLAUDE_ONLY = (
-    "[WARN] widget: every matcher is a name of Claude Code's (such as mcp__...), which no opencode "
-    "call carries; a zero here is not evidence - add the opencode spelling, <server>_<tool> for "
+    "[WARN] widget: every matcher is a name of Claude Code's (such as mcp__...), which no tool has "
+    "in opencode; a zero here is not evidence - add the opencode spelling, <server>_<tool> for "
     "an MCP tool, to [telemetry].match"
 )
 
@@ -591,6 +593,335 @@ def test_what_a_call_could_show_and_did_not_is_unused_and_below(radar, store):
     assert doc["metrics"]["exposure"]["unused"] == ["search"]
     assert set(verdicts(doc).values()) == {"NOT met"}
     assert "- never used (dead weight): 1" in written(radar)["md"]
+
+
+# ------------------------------------- tool names of Claude's beside a skill or a command
+
+
+def floor(globs: str, key: str) -> str:
+    return (
+        f"[WARN] widget: every [telemetry].{key} glob is a name of Claude Code's ({globs}), which "
+        "no tool has in opencode; calls of those tools under their opencode names are not in the "
+        "counts here, which are a floor - add the opencode spelling, <server>_<tool> for an MCP "
+        f"tool, to [telemetry].{key}"
+    )
+
+
+SKILL = 'match_skill = ["kit:*"]'
+COMMAND = 'match_command = ["kit"]'
+
+
+def kit_skill() -> dict[str, Any]:
+    return tool("skill", input={"id": "kit:start"})
+
+
+def kit_command() -> dict[str, Any]:
+    return tool("shell", input={"command": "kit run"})
+
+
+@pytest.mark.parametrize(
+    ("other", "call", "name"),
+    [(SKILL, kit_skill, "skill:kit:start"), (COMMAND, kit_command, "cmd:kit")],
+)
+def test_calls_that_only_claudes_names_mean_are_not_known(radar, store, other, call, name):
+    """Three uses, of which the report can see one."""
+    globs = '["mcp__kit__*", "NotebookEdit"]'
+    exposed = 'exposed = ["mcp__kit__search", "mcp__kit__fetch"]\nopportunity_match = ["grep"]'
+    extra = "[pilot_exit]\nmin_sessions_with_use = 1\nmin_invocations = 3\n"
+    text = entry(f"match = {globs}\n{other}\n{exposed}", extra=extra)
+    radar.tool("widget", text.replace('ring = "adopt"', 'ring = "pilot"'))
+    session(store, "ses_a", tool("grep"), call(), tool("kit_search"), tool("kit_search"))
+    doc = report(radar)
+    m = doc["metrics"]
+    # The counts are what they were.
+    assert (m["invocations"], m["sessions_with_use"], m["opportunity_sessions"]) == (1, 1, 1)
+    assert m["exposure"]["used"] == [name]
+    # What was not seen is not known.
+    assert m["exposure"]["unused"] is None
+    assert (m["taken_ratio"], m["sessions_with_use_among_opportunity"]) == (None, None)
+    assert verdicts(doc) == {"min_sessions_with_use": "met", "min_invocations": "unevaluated"}
+    assert said(doc, "not met") == []
+    warning = floor("`mcp__kit__*` or `NotebookEdit`", "match")
+    assert doc["findings"][0] == warning and doc["findings"].count(warning) == 1
+    assert doc["source"]["claude_only_matchers"] == json.loads(globs)
+    md = written(radar)["md"]
+    assert "- never used (dead weight): n/a" in md and "| taken ratio | n/a |" in md
+
+
+@pytest.mark.parametrize("other", [SKILL, COMMAND])
+@pytest.mark.parametrize("occasions", [1, 0])
+def test_a_zero_beside_claudes_names_settles_nothing(radar, store, other, occasions):
+    extra = 'opportunity_match = ["grep"]\nalso_runs_in = ["a git hook"]'
+    radar.tool("widget", pilot(f'match = ["mcp__kit__*"]\n{other}\n{extra}'))
+    session(store, "ses_a", tool("kit_search"), *[tool("grep")] * occasions)
+    doc = report(radar)
+    [finding] = said(doc, "zero measured use")
+    assert finding.startswith("[NOTE] widget: zero measured use that settles nothing")
+    assert "no tool in opencode has a name like `mcp__kit__*`" in finding
+    assert CANNOT_TELL_USE in finding and "the finding" not in finding
+    assert [c for c in CONCLUSIONS if c in finding] == []
+    m = doc["metrics"]
+    assert (m["invocations"], m["sessions_with_use"], m["opportunity_sessions"]) == (
+        0,
+        0,
+        occasions,
+    )
+    assert m["taken_ratio"] is None and m["sessions_with_use_among_opportunity"] is None
+    assert verdicts(doc) == NOT_KNOWN and said(doc, "not met") == []
+
+
+@pytest.mark.parametrize(("uses", "flags"), [('["mcp__kit__*"]', 0), ('["kit_*"]', 1)])
+def test_a_few_uses_beside_claudes_names_are_not_called_rare(radar, store, uses, flags):
+    radar.tool("widget", entry(f"match = {uses}\n{SKILL}"))
+    session(store, "ses_used", kit_skill())
+    for i in range(29):
+        session(store, f"ses_{i}", tool("read"))
+    doc = report(radar)
+    m = doc["metrics"]
+    assert (m["sessions_in_window"], m["sessions_with_use"]) == (30, 1)
+    assert len(said(doc, "thin opportunity surface")) == flags
+
+
+WEB = 'opportunity_match = ["mcp__web__*"]'
+WEB_SKILL = 'opportunity_match_skill = ["web:*"]'
+WEB_COMMAND = 'opportunity_match_command = ["curl"]'
+CANNOT_TELL_OCCASION = "this source cannot tell whether an occasion arose"
+
+
+@pytest.mark.parametrize("other", [WEB_SKILL, WEB_COMMAND])
+def test_occasions_that_only_claudes_names_mean_are_not_said_never_to_arise(radar, store, other):
+    radar.tool("widget", entry(f'match = ["widget_*"]\n{WEB}\n{other}'))
+    session(store, "ses_a", tool("web_search"))
+    doc = report(radar)
+    assert doc["findings"][0] == floor("`mcp__web__*`", "opportunity_match")
+    assert doc["source"]["claude_only_matchers"] == ["mcp__web__*"]
+    [finding] = said(doc, "zero measured use")
+    assert "it is the finding" in finding  # a use would have been seen
+    assert CANNOT_TELL_OCCASION in finding and "are all names" not in finding
+    m = doc["metrics"]
+    assert (m["opportunity_sessions"], m["opportunity_invocations"]) == (0, 0)
+    assert m["taken_ratio"] is None and m["sessions_with_use_among_opportunity"] is None
+    md = written(radar)["md"]
+    before_findings = md.split("## Findings")[0]
+    assert CANNOT_TELL_OCCASION in before_findings
+    assert "no tool in opencode has a name like `mcp__web__*`" in before_findings
+    assert "every matcher is a name" not in before_findings  # one of them is not
+    assert all(NEVER_AROSE not in text for text in (json.dumps(doc), md))
+
+
+def test_the_occasions_that_were_seen_are_a_floor_and_give_no_ratio(radar, store):
+    radar.tool("widget", entry(f'match = ["widget_*"]\n{WEB}\n{WEB_COMMAND}'))
+    curl = tool("shell", input={"command": "curl example.org"})
+    session(store, "ses_a", curl, tool("widget_search"))
+    session(store, "ses_b", tool("web_search"))
+    doc = report(radar)
+    m = doc["metrics"]
+    assert (m["opportunity_sessions"], m["opportunity_invocations"]) == (1, 1)
+    assert (m["taken_ratio"], m["sessions_with_use_among_opportunity"]) == (None, None)
+    assert doc["findings"][0] == floor("`mcp__web__*`", "opportunity_match")
+    # The uses are all seen, so what is said of them stands.
+    assert m["sessions_with_use"] == 1 and m["exposure"]["unused"] == []
+
+
+def test_an_occasion_that_was_seen_arose_whatever_else_was_not(radar, store):
+    radar.tool("widget", entry(f'match = ["widget_*"]\n{WEB}\n{WEB_COMMAND}'))
+    session(store, "ses_a", tool("shell", input={"command": "curl example.org"}))
+    doc = report(radar)
+    [finding] = said(doc, "zero measured use")
+    assert "1 session(s) had an opportunity" in finding and CANNOT_TELL_OCCASION not in finding
+    assert doc["metrics"]["taken_ratio"] is None
+
+
+def test_occasions_of_nothing_but_claudes_names_give_no_count_of_those_taken(radar, store):
+    radar.tool("widget", entry(f'match = ["widget_*"]\n{WEB}'))
+    session(store, "ses_a", tool("widget_search"), tool("web_search"))
+    m = report(radar)["metrics"]
+    assert (m["opportunity_sessions"], m["taken_ratio"]) == (0, None)
+    assert m["sessions_with_use_among_opportunity"] is None
+
+
+def test_uses_and_occasions_beside_claudes_names_are_warned_about_apart(radar, store):
+    uses = f'match = ["mcp__w__*", "mcp__v__*"]\n{SKILL}'
+    radar.tool("widget", entry(f'{uses}\nopportunity_match = ["mcp__w__*"]\n{WEB_SKILL}'))
+    session(store, "ses_a", tool("read"))
+    doc = report(radar)
+    assert doc["source"]["claude_only_matchers"] == ["mcp__w__*", "mcp__v__*"]
+    assert doc["findings"][:2] == [
+        floor("`mcp__w__*` or `mcp__v__*`", "match"),
+        floor("`mcp__w__*`", "opportunity_match"),
+    ]
+    [finding] = said(doc, "zero measured use")
+    assert CANNOT_TELL_USE in finding and CANNOT_TELL_OCCASION in finding
+
+
+PLACES = ["in the window", "before it", "in a fork's copy"]
+
+
+def placed(store: OpencodeStore, where: str, *calls: Any) -> None:
+    """The calls in a session of their own: made in the window, twenty days before, or copied by
+    a fork from a session that is gone."""
+    if where == "in a fork's copy":
+        boundary = json.dumps({"type": "before", "messageID": "msg_gone"})
+        store.session("ses_fork", fork_session_id="ses_gone", fork_boundary=boundary)
+        store.assistant("ses_fork", 5, *calls, id="msg_copy_5")
+    else:
+        session(store, "ses_placed", *calls, at=T0 - (20 * DAY if where == "before it" else 0))
+
+
+@pytest.mark.parametrize("where", PLACES)
+def test_a_name_like_claudes_that_the_store_holds_leaves_the_entry_as_it_was(radar, store, where):
+    """A server can be named so that its tools read like Claude Code's, and then they are seen."""
+    uses = f'match = ["mcp__w__*"]\n{SKILL}\nexposed = ["mcp__w__search", "mcp__w__fetch"]'
+    occasions = 'opportunity_match = ["mcp__w__f*"]\nopportunity_match_command = ["make"]'
+    radar.tool("widget", entry(f"{uses}\n{occasions}"))
+    placed(store, where, tool("mcp__w__search"), tool("mcp__w__fetch"))
+    session(store, "ses_b", tool("shell", input={"command": "make"}))
+    doc = report(radar)
+    used = where == "in the window"
+    m = doc["metrics"]
+    assert (m["invocations"], m["opportunity_sessions"]) == ((2, 2) if used else (0, 1))
+    assert m["taken_ratio"] == (0.5 if used else 0.0)
+    assert m["exposure"]["unused"] == ([] if used else ["fetch", "search"])
+    assert doc["source"]["claude_only_matchers"] == [] and said(doc, "Claude Code") == []
+    assert len(said(doc, "it is the finding")) == (0 if used else 1)
+
+
+@pytest.mark.parametrize("where", PLACES)
+def test_an_entry_of_nothing_but_claudes_names_is_judged_by_the_same_rule(radar, store, where):
+    uses = 'match = ["mcp__w__*"]\nexposed = ["mcp__w__search", "mcp__w__fetch"]'
+    radar.tool("widget", entry(f'{uses}\nopportunity_match = ["mcp__w__f*"]'))
+    placed(store, where, tool("mcp__w__search"), tool("mcp__w__fetch"))
+    session(store, "ses_b", tool("read"))
+    doc = report(radar)
+    used = where == "in the window"
+    m = doc["metrics"]
+    assert (m["invocations"], m["opportunity_sessions"]) == ((2, 1) if used else (0, 0))
+    assert m["exposure"]["unused"] == ([] if used else ["fetch", "search"])
+    assert m["sessions_with_use_among_opportunity"] == (1 if used else 0)
+    assert doc["source"]["claude_only_matchers"] == [] and said(doc, "Claude Code") == []
+    assert len(said(doc, "it is the finding")) == (0 if used else 1)
+    assert ("Either the occasion never arose" in written(radar)["md"]) != used
+
+
+def without_success(name: str, status: str) -> dict[str, Any]:
+    """A call that opencode refused, or that was still being written or run when it was read."""
+    return tool(name, status, **({} if status == "error" else {"completed": None}))
+
+
+NO_SUCCESS = ["error", "streaming", "running"]
+
+
+@pytest.mark.parametrize("where", PLACES)
+@pytest.mark.parametrize("status", NO_SUCCESS)
+@pytest.mark.parametrize("other", [SKILL, ""])
+def test_a_call_that_did_not_succeed_is_no_evidence_of_a_name(radar, store, other, status, where):
+    """opencode stores a call under the name the model typed, before it refuses one whose tool
+    does not exist."""
+    exposed = 'exposed = ["mcp__kit__search", "mcp__kit__fetch"]\nopportunity_match = ["grep"]'
+    extra = "[pilot_exit]\nmin_sessions_with_use = 3\nmin_invocations = 4\nmax_error_rate = 0.9\n"
+    text = entry(f'match = ["mcp__kit__*"]\n{other}\n{exposed}', extra=extra)
+    radar.tool("widget", text.replace('ring = "adopt"', 'ring = "pilot"'))
+    session(store, "ses_a", kit_skill(), tool("grep"), tool("kit_search"), tool("kit_search"))
+    placed(store, where, without_success("mcp__kit__search", status))
+    doc = report(radar)
+    m = doc["metrics"]
+    counted = where == "in the window"  # as a call, and as an error if it is one
+    assert m["invocations"] == counted + bool(other)
+    assert m["errors"] == (counted and status == "error")
+    warning = floor("`mcp__kit__*`", "match") if other else CLAUDE_ONLY
+    assert doc["findings"][0] == warning
+    assert doc["source"]["claude_only_matchers"] == ["mcp__kit__*"]
+    assert m["exposure"]["unused"] is None and m["taken_ratio"] is None
+    assert set(verdicts(doc).values()) == {"unevaluated"} and said(doc, "not met") == []
+    # No sentence denies the call that is in the counts.
+    assert all("call carries" not in text for text in written(radar).values())
+
+
+@pytest.mark.parametrize("where", PLACES)
+@pytest.mark.parametrize("status", NO_SUCCESS)
+@pytest.mark.parametrize("other", [WEB_SKILL, ""])
+def test_nor_is_it_evidence_for_an_occasion(radar, store, other, status, where):
+    radar.tool("widget", entry(f'match = ["widget_*"]\n{WEB}\n{other}'))
+    session(store, "ses_a", tool("web_search"))
+    placed(store, where, without_success("mcp__web__search", status))
+    doc = report(radar)
+    m = doc["metrics"]
+    counted = where == "in the window"
+    assert m["opportunity_sessions"] == counted and m["taken_ratio"] is None
+    assert m["sessions_with_use_among_opportunity"] is None
+    warning = floor("`mcp__web__*`", "opportunity_match")
+    assert doc["findings"][0] == (warning if other else OCCASIONS_CLAUDE_ONLY)
+    [finding] = said(doc, "zero measured use")
+    assert (CANNOT_TELL_OCCASION in finding) != counted and NEVER_AROSE not in finding
+    assert all("call carries" not in text for text in written(radar).values())
+
+
+HIDDEN = {
+    "beside Claude's names": (f'match = ["mcp__kit__*"]\n{SKILL}', True),
+    "beside a lost list": (f'match = ["kit_*"]\n{SKILL}', True),
+    "with every call seen": (f'match = ["kit_*"]\n{SKILL}', False),
+}
+
+
+@pytest.mark.parametrize(("status", "rate"), [("completed", 0.0), ("error", 1.0)])
+@pytest.mark.parametrize("case", HIDDEN)
+def test_a_rate_over_part_of_the_calls_settles_no_maximum(radar, store, case, status, rate):
+    uses, hidden = HIDDEN[case]
+    text = entry(uses, extra="[pilot_exit]\nmax_error_rate = 0.5\n")
+    radar.tool("widget", text.replace('ring = "adopt"', 'ring = "pilot"'))
+    session(store, "ses_a", tool("skill", status, input={"id": "kit:start"}))
+    if case == "beside a lost list":
+        killed(store, "ses_lost")
+    doc = report(radar)
+    assert doc["metrics"]["error_rate"] == rate
+    [check] = doc["checks"]
+    judged = "NOT met" if rate else "met"
+    assert check["verdict"] == ("unevaluated" if hidden else judged)
+    assert (f"is not known: {rate} over the calls that were seen" in check["detail"]) == hidden
+    assert len(said(doc, "not met")) == (1 if rate and not hidden else 0)
+    # What is said of the calls that were seen stays.
+    assert len(said(doc, "error rate 100.0% over 1 resolved calls")) == (1 if rate else 0)
+
+
+@pytest.mark.parametrize(
+    ("uses", "hidden"),
+    [
+        (f'match = ["mcp__kit__*"]\n{SKILL}', True),
+        ('match = ["mcp__kit__*"]', True),
+        ('match = ["kit_*"]', True),
+        (SKILL, False),
+    ],
+)
+def test_the_markdown_does_not_say_there_was_no_call_that_it_cannot_see(radar, store, uses, hidden):
+    radar.tool("widget", entry(uses))
+    killed(store, "ses_lost")
+    report(radar)
+    md = written(radar)["md"]
+    tools = md.split("## Per-tool breakdown")[1].split("## ")[0]
+    places = md.split("## Where it appeared")[1].split("## ")[0]
+    assert ("No individual tool under these matchers was invoked in the window." in tools) != hidden
+    assert ("Nowhere." in places) != hidden
+    for text in (tools, places):
+        assert ("was seen" in text and "is not known" in text) == hidden
+
+
+def test_a_name_like_claudes_of_another_server_says_nothing_of_this_one(radar, store):
+    radar.tool("widget", entry(f'match = ["mcp__w__*"]\n{SKILL}'))
+    session(store, "ses_a", tool("mcp__other__search"))
+    doc = report(radar)
+    assert doc["findings"][0] == floor("`mcp__w__*`", "match")
+    assert len(said(doc, CANNOT_TELL_USE)) == 1
+
+
+@pytest.mark.parametrize("other", [SKILL, COMMAND])
+def test_the_claude_path_is_as_sure_of_a_mixed_entry_as_before(radar, other):
+    uses = f'match = ["mcp__w__*"]\n{other}\nexposed = ["mcp__w__search"]'
+    radar.tool("widget", entry(f"{uses}\n{WEB}\n{WEB_COMMAND}"))
+    radar.session("s1", [bash("t1", "2026-12-19T12:00:00.000Z", "curl example.org")])
+    doc = radar.report("widget", *WINDOW)
+    assert doc["metrics"]["taken_ratio"] == 0.0
+    assert doc["metrics"]["exposure"]["unused"] == ["search"]
+    assert said(doc, "opencode") == [] and len(said(doc, "it is the finding")) == 1
 
 
 def killed(store: OpencodeStore, id: str, at: int = T0, **values: Any) -> None:

@@ -410,7 +410,8 @@ the `execute` call it was made from, which stays one call of its own, and has no
 opencode stores neither.
 
 The opencode spelling of an MCP tool goes in the entry's `match` list, beside the Claude Code
-one.
+one. An entry without it is not wrong, but the report cannot count those calls, and says so:
+with `match = ["mcp__widget__*"]` and `match_skill = ["widget:*"]`, only the skill is counted.
 
 **What is counted.** A session is in the window when the interval from its start to the last
 thing it did, its own last message, call or turn, overlaps it, on UTC dates. Only main sessions are in the denominator. A
@@ -440,7 +441,7 @@ these differences:
 | `metrics.slugs[].slug` | the main session's working folder, spelled as Claude Code spells one |
 | `metrics.taken_ratio`, `metrics.sessions_with_use_among_opportunity` | `null` when what was not seen is not known (below) |
 | `metrics.exposure` | a used name counts as the longest declared leaf it ends in, since `<server>_<tool>` does not show where the server's name ends; `unused` is `null` when what was not seen is not known (below) |
-| `checks` | a `min_sessions_with_use` or `min_invocations` that the counts do not reach is `unevaluated`, not `NOT met`, when what was not seen is not known (below) |
+| `checks` | when what was not seen is not known (below), a `min_sessions_with_use` or `min_invocations` that the counts do not reach is `unevaluated`, not `NOT met`, and so is a `max_error_rate`, whatever the rate |
 | `findings` | worded for a store. A `[NOTE]` when the oldest session starts after `--since` stands where the retention warning does; there is no prescan warning; the sessions in progress and what the reader could not count are said |
 
 `source` says which store the report describes:
@@ -458,16 +459,24 @@ these differences:
 - `unknown_shapes` counts values of a shape the engine does not know, and `anomalies` the
   subagents whose chain of parents breaks and the fork rows that may or may not be copies.
   Both are of the whole store, and a finding says each when it is not 0.
-- `claude_only_matchers` lists the entry's use matchers when all of them are MCP names in
-  Claude Code's spelling (`mcp__...`) or tools of Claude Code's own that opencode has no name
-  for (`NotebookEdit`), and its opportunity matchers likewise. It is empty otherwise. A
-  `[WARN]` for each kind says that its zero is not evidence.
+- `claude_only_matchers` lists the globs of the entry's `match` when all of them are MCP names
+  in Claude Code's spelling (`mcp__...`) or tools of Claude Code's own that opencode has no name
+  for (`NotebookEdit`), whatever its `match_skill` and `match_command` hold, and the globs of
+  its `opportunity_match` likewise. It is empty otherwise, and also when the store holds, at any
+  date, a call that one of those globs meets and that succeeded: a server can be named so that
+  its tools read like Claude Code's. A call that failed, or that has no result, does not show
+  that: opencode stores a call under the name the model typed, before it refuses one whose tool
+  does not exist. Such a call still counts as a call, and a failed one as an error. A `[WARN]`
+  for each kind says that its zero is not evidence or, beside a skill or command matcher, that
+  its counts are a floor.
 
 `read_at`, like `generated_at`, differs between two runs over the same store.
 
 **When a zero is not known.** Three things keep an opencode store from showing a use:
 
-- All the entry's use matchers are in Claude Code's spelling, as above.
+- All the globs of the entry's `match` are names of Claude Code's, and the store holds no call
+  of such a name that succeeded, as above. What the same tools did under their opencode names is
+  in no count, also when the entry's skill or command matchers met some calls.
 - An `execute` call of the window is without the list of what its code called. opencode writes
   the list when the call ends, so one that is still running has none yet, and one whose process
   was killed never will. A `[WARN]` counts these calls.
@@ -476,16 +485,25 @@ these differences:
   told from them, so a `[WARN]` counts these calls, which are not in the report's other counts.
 
 A zero then settles nothing: the report draws no reading from it, lists no tool as never used,
-calls no threshold unmet and gives no taken ratio. With `execute` calls of either kind that
-holds beside some use too, and a use that looks rare is not flagged. They concern only an entry
-with a `match` glob, since the code inside `execute` reaches no shell and no skill. The same
-care is taken with an occasion and the opportunity matchers.
+calls no threshold unmet and gives no taken ratio. The last three hold beside some use too, and
+a use that looks rare is not flagged: what was counted is a floor. A `max_error_rate` is then
+`unevaluated` whatever the rate, since a rate over some of the calls says nothing sure of the
+rate over all of them; a high rate is still warned about, over the calls that were seen. This
+concerns only an entry with a `match` glob, since the code inside `execute` reaches no shell and
+no skill. The same care is taken with an occasion and the opportunity matchers: the occasions
+that were seen are a floor, and there is no ratio over them. The table that `--all` prints has no
+mark for any of this: when a warning of these is printed above it, that entry's numbers in the
+table are floors.
 
 **What it does not see:**
 
 - An MCP tool is matched only by a glob in opencode's spelling. An entry whose matchers are
-  all in Claude Code's measures nothing, and says so; one with only some of them so spelled
-  measures the rest without a word. The same holds for the opportunity matchers. Names are
+  all in Claude Code's measures nothing, and one that has a skill or command matcher beside them
+  measures only that; the report says both. When a glob in Claude Code's spelling stands beside
+  one that is no such name (`["mcp__widget__*", "todowrite"]`), nothing is said, since the same
+  tool is often spelled both ways: the calls that only the first one means are not counted, and
+  the report still lists tools as never used, judges the thresholds and gives the taken ratio as
+  if they had not been made. The same holds for the opportunity matchers. Names are
   matched as the operating system matches file names, so on Windows `WebFetch` finds
   opencode's `webfetch`, and elsewhere it does not.
 - An inner call is an attempt: opencode lists one that it refused, for a wrong argument, or
