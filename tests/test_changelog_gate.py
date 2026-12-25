@@ -357,6 +357,46 @@ class TestConsumerAffectingMarker:
         )
         assert warnings == []
 
+    def test_one_marked_entry_does_not_answer_for_another(self):
+        _, warnings = self._surface(f"- marked {MARKER}\n- left  unmarked\n  entirely\n")
+        assert len(warnings) == 1
+        assert "1 entry " in warnings[0], warnings
+        assert '"- left unmarked entirely"' in warnings[0], warnings
+
+    def test_the_count_is_of_the_entries_not_answered(self):
+        _, warnings = self._surface(f"- first\n* second\n- third {MARKER}\n")
+        assert "2 entries " in warnings[0], warnings
+        assert '"- first"' in warnings[0], warnings
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            "Not consumer-affecting.",
+            "Not\n  consumer-affecting: no report changes.",
+            "**(Consumer-Affecting)**",
+        ],
+    )
+    def test_each_entry_answered_is_silent(self, answer: str):
+        _, warnings = self._surface(f"- marked {MARKER}\n- the other. {answer}\n")
+        assert warnings == []
+
+    def test_an_added_line_of_an_older_entry_is_not_an_entry(self):
+        # Before the first new bullet, or after a heading, it has no bullet to belong to.
+        added = f"  a longer sentence\n- new {MARKER}\n\n### Fixed\n  another fragment\n"
+        _, warnings = self._surface(added)
+        assert warnings == []
+
+    def test_a_heading_ends_an_entry(self):
+        _, warnings = self._surface(f"- new\n### Fixed\n  an older entry's line {MARKER}\n")
+        assert len(warnings) == 1
+
+    def test_without_a_bullet_the_whole_text_is_judged(self):
+        assert self._surface("  now not\n  consumer-affecting\n")[1] == []
+        assert len(self._surface("  a longer sentence\n")[1]) == 1
+
+    def _surface(self, added: str) -> tuple[list[str], list[str]]:
+        return _evaluate(["src/stack_radar/gate.py", "CHANGELOG.md"], changelog_added=added)
+
     def test_an_ordinary_script_does_not_warn(self):
         _, warnings = _evaluate(
             ["src/stack_radar/render.py", "CHANGELOG.md"], changelog_added="- a line\n"

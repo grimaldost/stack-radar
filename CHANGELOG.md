@@ -24,6 +24,15 @@ the field report or the gate's exit code sees.
 - A session's end now counts the time inside a compaction's data when that is later than the time
   of its row, which already counted. A session can therefore be read for one window more. This rule
   also decides which sessions `radar field --source opencode` reads. **(consumer-affecting)**
+- The `radar changelog-gate` advisory on contract surfaces now reads each added entry by
+  itself: one `(consumer-affecting)` no longer answers for the others, and an entry that says
+  "not consumer-affecting" is answered too. It still only warns. Not consumer-affecting: the
+  gate's exit code does not change.
+- `radar check-version-sites` and the gate now fail a major or minor release of the engine
+  whose changelog entry does not give the range catalogues have to move to, as `radar init`
+  writes it in `requires_framework`. Naming the field is not enough. A project
+  of another name is not asked. Not consumer-affecting: the exit code of the gate does not
+  change for a catalogue.
 
 ### Fixed
 

@@ -62,10 +62,15 @@ Three checks and one advisory, all over the merge-base diff:
 - **Section headings keep the vocabulary.** An added `### ` heading must be one of
   Added / Changed / Deprecated / Removed / Fixed / Security. Only added lines are read,
   so history is grandfathered.
-- **Consumer-affecting marker (advisory).** A diff touching a contract surface should say
-  `(consumer-affecting)` somewhere in its CHANGELOG addition. Advisory deliberately: most
-  edits to those files do not move the contract, so it prints a workflow warning and
-  never fails. Escalate only once it has proven quiet on ordinary changes.
+- **Consumer-affecting marker (advisory).** A diff touching a contract surface should
+  answer in each CHANGELOG entry it adds, with `(consumer-affecting)` or "not
+  consumer-affecting". An entry starts at a `- ` or `* ` at column 0 and ends at the next
+  one or at a heading. Added lines with no bullet at all are judged as one text. Otherwise
+  added lines before the first new bullet, or after a heading, are ignored; one added to
+  an older entry right after a new bullet cannot be told from that bullet's continuation
+  and is read as part of it. Advisory deliberately: most edits to those files do not move
+  the contract, so it prints a workflow warning and never fails. Escalate only once it has
+  proven quiet on ordinary changes.
 
 Stdlib only, like everything else here; `tests/test_changelog_gate.py` holds the red
 proofs.
@@ -104,6 +109,9 @@ CONTRACT_SURFACES = (
 )
 
 MARKER = "(consumer-affecting)"
+# What answers the advisory for one entry, compared case-folded.
+_ANSWERS = (MARKER, "not consumer-affecting")
+_BULLET = re.compile(r"[-*] ")
 
 # The reason is required, not decoration: a bare `Changelog: none` records that the rule
 # was skipped, while the parenthesis records why, which is the reviewable part. Casing is
@@ -259,19 +267,54 @@ def evaluate(
         )
 
     touched_surfaces = [path for path in paths if path in surfaces]
-    if touched_surfaces and MARKER not in changelog_added:
-        warnings.append(
-            f"the diff touches a contract surface ({', '.join(touched_surfaces)}) and its "
-            f"CHANGELOG addition never says {MARKER}. If the change adds or renames a "
-            f"report field, a [telemetry] key, or an exit code, mark the entry; if not, "
-            f"ignore this - it is advisory while it earns (or loses) its escalation."
-        )
+    if touched_surfaces:
+        entries = _entries(changelog_added)
+        unanswered = [text for text in entries or [changelog_added] if not _answered(text)]
+        if unanswered:
+            if entries:
+                first = " ".join(unanswered[0].split())
+                first = first if len(first) <= 60 else first[:60] + "..."
+                noun = "entry" if len(unanswered) == 1 else "entries"
+                says = "says" if len(unanswered) == 1 else "say"
+                missing = (
+                    f"{len(unanswered)} {noun} of its CHANGELOG addition {says} neither "
+                    f'{MARKER} nor "not consumer-affecting", the first: "{first}"'
+                )
+            else:
+                missing = f"its CHANGELOG addition never says {MARKER}"
+            warnings.append(
+                f"the diff touches a contract surface ({', '.join(touched_surfaces)}) and "
+                f"{missing}. If the change adds or renames a report field, a [telemetry] "
+                f"key, or an exit code, mark the entry; if not, say that it is not "
+                f"consumer-affecting - it is advisory while it earns (or loses) its "
+                f"escalation."
+            )
 
     return errors, warnings
 
 
 def _dotted(version: Version) -> str:
     return ".".join(str(part) for part in version)
+
+
+def _entries(added: str) -> list[str]:
+    """The added lines cut into entries, one for each top-level bullet."""
+    entries: list[list[str]] = []
+    inside = False
+    for line in added.splitlines():
+        if _BULLET.match(line):
+            entries.append([line])
+            inside = True
+        elif line.startswith("#"):
+            inside = False
+        elif inside:
+            entries[-1].append(line)
+    return ["\n".join(lines) for lines in entries]
+
+
+def _answered(text: str) -> bool:
+    folded = " ".join(text.split()).casefold()
+    return any(answer in folded for answer in _ANSWERS)
 
 
 def _collapsed(blob: str) -> list[str]:

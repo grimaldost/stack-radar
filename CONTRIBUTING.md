@@ -185,7 +185,8 @@ Three files are **contract surfaces** — `src/stack_radar/radar_lib.py` (the en
 the closed `[telemetry]` key set), `src/stack_radar/field_report.py` (the report document
 another reader parses) and `src/stack_radar/gate.py` (the exit code a CI step branches on). A
 change to any of them that alters what a consumer sees is marked `(consumer-affecting)` in
-its changelog entry; the changelog gate warns when a diff touching one never says it.
+its changelog entry. When a diff touches one, the changelog gate warns unless every entry it
+adds says either `(consumer-affecting)` or "not consumer-affecting".
 
 Argue the bump class **in prose**, inside the entry ("minor and not patch, because…"),
 for every release after the first. Nothing judges major, minor or patch mechanically; the
@@ -202,7 +203,11 @@ suite) compares every one of them with the anchor, `pyproject.toml [project].ver
 - every install line in `README.md` and `docs/**/*.md` that installs this project from a
   tagged git source, `git+https://github.com/<owner>/stack-radar@vX.Y.Z`.
 
-It also checks that the release headings are in descending version order.
+It also checks that the release headings are in descending version order. For the engine
+alone, a release that moves the major or minor version has to give, under its heading, the
+range catalogues move to, in the form `radar init` writes: `>=X.Y.Z,<X.(Y+1).0`, with the
+numbers filled in. Catalogues hold that range in `requires_framework`, and the entry has to
+tell them what to change.
 
 A release is a metadata-only `release: X.Y.Z` commit — the changelog roll plus the version
 bump in every site above, never a feature, so `git bisect` keeps working. Bump
