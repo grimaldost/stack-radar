@@ -48,7 +48,6 @@ want are reported as NOTE and never proposed for demotion.
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import sys
@@ -57,6 +56,7 @@ from pathlib import Path
 
 from .apply import ABSENT, NOT_APPROVED, PRESENT, UNKNOWN, approved_probe, expand
 from .radar_lib import (
+    argument_parser,
     begin_command,
     default_environment,
     environment_name,
@@ -329,7 +329,7 @@ def _unjudged_clause(unjudged: int, not_judged: int) -> str:
 
 @reports_profile_errors
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="radar reconcile", description=__doc__.split("\n")[0])
+    ap = argument_parser(prog="radar reconcile", description=__doc__.split("\n")[0])
     ap.add_argument(
         "--data-root",
         help="the radar data root, instead of searching upwards for radar.toml. For CI "

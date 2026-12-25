@@ -13,7 +13,6 @@ is tracked.
 
 from __future__ import annotations
 
-import argparse
 import datetime
 import json
 import re
@@ -24,6 +23,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 
 from .paths import UnsafeWrite, snap_dir, write_inside
 from .radar_lib import (
+    argument_parser,
     begin_command,
     github_repo,
     github_slug,
@@ -157,7 +157,7 @@ def downloads(registry: str) -> tuple[int | None, str | None]:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="radar snapshot", description=__doc__.split("\n")[0])
+    ap = argument_parser(prog="radar snapshot", description=__doc__.split("\n")[0])
     ap.add_argument(
         "--data-root",
         help="the radar data root, instead of searching upwards for radar.toml. For CI "

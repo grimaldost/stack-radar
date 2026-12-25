@@ -90,6 +90,7 @@ from pathlib import Path
 
 # Aliased: `MARKER` is already this module's `(consumer-affecting)` string.
 from .paths import MARKER as MARKER_FILE
+from .radar_lib import argument_parser
 from .trust import git
 
 RECORD = "CHANGELOG.md"
@@ -416,7 +417,7 @@ def _version_of(pyproject: str) -> Version | None:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar changelog-gate",
         description="Fail a change that moves this repository's code without recording it.",
     )

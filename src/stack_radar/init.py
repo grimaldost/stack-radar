@@ -56,6 +56,7 @@ from .radar_lib import (
     DISTRIBUTION,
     ENGINE_REPOSITORY,
     RINGS,
+    argument_parser,
     axes_errors,
     begin_command,
     catalogue_axes,
@@ -465,7 +466,7 @@ def _enclosing_root(root: Path) -> Path | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar init",
         description="Create a radar data root: the marker, an environment profile with this "
         "machine's discovered paths, an empty catalogue, the commit lane and a CI workflow.",
@@ -670,7 +671,7 @@ def build_parser(axes: list[str] | None = None) -> argparse.ArgumentParser:
     """`radar add`'s parser. `axes` is the catalogue's axis set (`catalogue_axes`), which
     `--axis` accepts and its help lists; DEFAULT_AXES when not given."""
     axes = axes or list(DEFAULT_AXES)
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar add",
         description="Write one validated tool entry, with its first dated history block, "
         "into the catalogue's tools/ directory.",
@@ -781,7 +782,7 @@ def catalogue_axes_for(argv: list[str] | None) -> list[str]:
     are parsed, so `--axis` accepts them and `--help` lists them: the data root named by
     `--data-root` or found from the working directory. DEFAULT_AXES when there is none -
     the command then stops on the missing data root, after parsing."""
-    pre = argparse.ArgumentParser(add_help=False)
+    pre = argument_parser(add_help=False)
     pre.add_argument("--data-root")
     known, _ = pre.parse_known_args(argv)
     try:

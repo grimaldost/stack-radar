@@ -28,7 +28,6 @@ failed, or a pending command was not run.
 
 from __future__ import annotations
 
-import argparse
 import os
 import re
 import subprocess
@@ -38,6 +37,7 @@ from pathlib import Path
 
 from .radar_lib import (
     RINGS,
+    argument_parser,
     begin_command,
     committed_environments,
     environment_name,
@@ -473,7 +473,7 @@ def execute(installs: list[Job], rep: Report, trust: Trust) -> tuple[int, int, i
 
 @reports_profile_errors
 def main() -> None:
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar apply",
         description="Plan or apply convergence of an environment's tool stack.",
     )

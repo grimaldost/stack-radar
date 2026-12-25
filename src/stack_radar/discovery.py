@@ -65,6 +65,7 @@ from typing import Any, NoReturn
 from .bootstrap import home_dir
 from .field_report import derive_age_hours, matches, utc_moment
 from .radar_lib import (
+    argument_parser,
     begin_command,
     default_environment,
     environment_name,
@@ -754,7 +755,7 @@ def render_md(doc: dict[str, Any]) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar discovery",
         description="What the sessions in a window were shown and what they reached for - "
         "the skill listing, deferred tools, ToolSearch, the skills a prompt-time hook "

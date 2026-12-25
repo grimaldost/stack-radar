@@ -51,7 +51,6 @@ appending to it. Degraded (no cross-environment merge) but fully functional.
 
 from __future__ import annotations
 
-import argparse
 import shutil
 import subprocess
 import sys
@@ -64,6 +63,7 @@ from .bootstrap import home_dir
 from .paths import feedback_dir, is_link, write_error, write_inside
 from .radar_lib import (
     NAME_RULE,
+    argument_parser,
     begin_command,
     default_environment,
     environment_name,
@@ -300,7 +300,7 @@ def run_builder(script: Path, archive: Path) -> str | None:
 
 @reports_profile_errors
 def main() -> int:
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar sync-feedback",
         description="Move feedback reports from each tool's inbox into the catalogue's "
         "archive, mirror archived reports this machine has not seen back into the inbox, and "

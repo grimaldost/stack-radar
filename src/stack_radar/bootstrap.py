@@ -34,7 +34,6 @@ anything — `radar apply` does that, and it asks first.
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import platform
@@ -47,6 +46,7 @@ from .paths import UnsafeWrite, env_dir, write_inside
 from .radar_lib import (
     NAME_RULE,
     OVERLAY_KEYS,
+    argument_parser,
     begin_command,
     engine_docs,
     environment_name,
@@ -356,7 +356,7 @@ def starter_profile(name: str, paths: dict[str, str], home: Path | None = None) 
 
 @reports_profile_errors
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="radar bootstrap", description=__doc__.split("\n")[0])
+    ap = argument_parser(prog="radar bootstrap", description=__doc__.split("\n")[0])
     ap.add_argument(
         "--data-root",
         help="the radar data root, instead of searching upwards for radar.toml. For CI "
