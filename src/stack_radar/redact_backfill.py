@@ -40,14 +40,13 @@ public starts a fresh history from the current tree rather than filtering the ol
 
 from __future__ import annotations
 
-import argparse
 import subprocess
 import sys
 from pathlib import Path
 
 from .bootstrap import home_dir
 from .paths import is_link, write_error, write_inside
-from .radar_lib import begin_command
+from .radar_lib import argument_parser, begin_command
 from .redact import (
     EXTRA_HOMES_FILE,
     extra_homes,
@@ -94,7 +93,7 @@ def tracked(root: Path) -> list[Path]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar redact-backfill",
         description="Map machine-local tool names and the home directory out of every "
         "tracked text file, and out of tracked file names.",

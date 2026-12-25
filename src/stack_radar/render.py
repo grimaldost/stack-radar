@@ -14,6 +14,7 @@ from .radar_lib import (
     ARTIFACTS,
     NO_REPO_SENTINEL,
     RINGS,
+    argument_parser,
     begin_command,
     catalogue_axes,
     load_marker,
@@ -275,7 +276,7 @@ def radar_page(tools: list[dict], title: str, axes: list[str]) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar render",
         description="Write the catalogue's artefacts from its entries: README.md and "
         "docs/radar/index.html.",

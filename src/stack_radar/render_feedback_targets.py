@@ -48,6 +48,7 @@ from pathlib import Path
 from .paths import is_link, replace_file, write_error
 from .radar_lib import (
     NAME_RULE,
+    argument_parser,
     begin_command,
     environment_name,
     is_plain_name,
@@ -268,7 +269,7 @@ def render(env: dict) -> tuple[str, list[str]]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar render-feedback-targets",
         description="Write the feedback-target registry into the data plane.",
     )

@@ -33,6 +33,11 @@ the field report or the gate's exit code sees.
   writes it in `requires_framework`. Naming the field is not enough. A project
   of another name is not asked. Not consumer-affecting: the exit code of the gate does not
   change for a catalogue.
+- An abbreviated option is now a usage error (exit 2) in every command. The parser took `--data-r`
+  for `--data-root` and the reader of `--data-root` did not, so `radar render` wrote another
+  catalogue than the one named and exited 0. It ships in a minor release because a script that
+  abbreviates an option stops working: write each one in full, as `radar <verb> --help` lists it,
+  `--data-root` for `--data-r` and `--since` for `--si`. **(consumer-affecting)**
 
 ### Fixed
 

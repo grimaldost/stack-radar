@@ -64,7 +64,6 @@ decisions - same discipline as `radar apply` (never executes a removal) and
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -78,6 +77,7 @@ from pathlib import Path
 from .apply import expand
 from .bootstrap import home_dir
 from .radar_lib import (
+    argument_parser,
     begin_command,
     default_environment,
     environment_name,
@@ -615,7 +615,7 @@ def plugin_skew(paths: dict[str, str]) -> list[str]:
 
 @reports_profile_errors
 def main() -> int:
-    ap = argparse.ArgumentParser(prog="radar versions", description=__doc__.split("\n")[0])
+    ap = argument_parser(prog="radar versions", description=__doc__.split("\n")[0])
     ap.add_argument(
         "--data-root",
         help="the radar data root, instead of searching upwards for radar.toml. For CI "

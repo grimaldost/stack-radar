@@ -44,6 +44,7 @@ from typing import NamedTuple
 from .paths import MARKER, data_root, main_worktree
 from .radar_lib import (
     TELEMETRY_KEYS,
+    argument_parser,
     axes_errors,
     begin_command,
     catalogue_axes,
@@ -1337,7 +1338,7 @@ def measurable(t: dict) -> bool:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar gate",
         description="The adoption gate: schema, evidence, licences, staleness, version "
         "sites, and the control-plane invariant (no data-plane file references the "

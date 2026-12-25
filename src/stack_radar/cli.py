@@ -91,12 +91,11 @@ def check_version_sites(argv: list[str]) -> int:
     sites a repository has differs - a catalogue has no package - and the comparison is
     over whichever exist (`radar_lib.version_site_errors` lists them).
     """
-    import argparse
     from pathlib import Path
 
-    from .radar_lib import version_site_errors
+    from .radar_lib import argument_parser, version_site_errors
 
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar check-version-sites",
         description="Whether the version sites of a repository agree.",
     )

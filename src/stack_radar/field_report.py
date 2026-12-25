@@ -43,6 +43,7 @@ from .paths import field_dir, write_error, write_inside
 from .radar_lib import (
     NAME_RULE,
     MATCHER_KEYS,
+    argument_parser,
     begin_command,
     default_environment,
     environment_name,
@@ -1460,7 +1461,7 @@ def render_md(d: dict) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar field",
         description="Post-hoc field telemetry for an entry, at any ring, mined from "
         "session transcripts.",

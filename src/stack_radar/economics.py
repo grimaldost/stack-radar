@@ -65,6 +65,7 @@ from typing import Any
 
 from .field_report import crossed_flags, opencode_source
 from .radar_lib import (
+    argument_parser,
     begin_command,
     default_environment,
     environment_name,
@@ -657,7 +658,7 @@ def render_md(doc: dict[str, Any], unwritten: Sequence[str] = ()) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
+    ap = argument_parser(
         prog="radar economics",
         description="Descriptive token economics of the sessions in a window, read from "
         "the usage blocks of session transcripts. Writes nothing; tokens, not prices.",

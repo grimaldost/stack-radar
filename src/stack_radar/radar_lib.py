@@ -20,7 +20,7 @@ import sys
 import tomllib
 from collections.abc import Callable, Sequence
 from pathlib import Path, PurePath
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from .paths import (
     MARKER,
@@ -384,6 +384,15 @@ def entry_file_errors(tools: Sequence[dict]) -> list[tuple[str, str]]:
                 )
             )
     return out
+
+
+def argument_parser(**kwargs: Any) -> argparse.ArgumentParser:
+    """The `argparse.ArgumentParser` of every command: an option is written in full.
+
+    `--data-root` is also read from argv by its full name (`_flag_value`), so an
+    abbreviation the parser accepted would be missed there.
+    """
+    return argparse.ArgumentParser(allow_abbrev=False, **kwargs)
 
 
 def environment_name(value: str) -> str:
