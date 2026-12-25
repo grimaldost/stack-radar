@@ -21,18 +21,18 @@ the field report or the gate's exit code sees.
   with no readable time is in no window. `source.unattributed` does not change: it is still what a
   session's total holds beyond all of its rows. The notes and the Markdown say which of the two is
   of the window. **(consumer-affecting)**
-- A session is now read for a window that holds one of its compactions, also when nothing else it
-  did is that late. This rule also decides which sessions `radar field --source opencode` reads.
-  **(consumer-affecting)**
+- A session's end now counts the time inside a compaction's data when that is later than the time
+  of its row, which already counted. A session can therefore be read for one window more. This rule
+  also decides which sessions `radar field --source opencode` reads. **(consumer-affecting)**
 - The `radar changelog-gate` advisory on contract surfaces now reads each added entry by
   itself: one `(consumer-affecting)` no longer answers for the others, and an entry that says
   "not consumer-affecting" is answered too. It still only warns. Not consumer-affecting: the
   gate's exit code does not change.
 - `radar check-version-sites` and the gate now fail a major or minor release of the engine
   whose changelog entry does not give the range catalogues have to move to, as `radar init`
-  writes it in `requires_framework`. Naming the field is not enough.
-  A project of another name is not asked. Not consumer-affecting: the exit code of the gate
-  does not change for a catalogue.
+  writes it in `requires_framework`. Naming the field is not enough. A project
+  of another name is not asked. Not consumer-affecting: the exit code of the gate does not
+  change for a catalogue.
 - An abbreviated option is now a usage error (exit 2) in every command. The parser took `--data-r`
   for `--data-root` and the reader of `--data-root` did not, so `radar render` wrote another
   catalogue than the one named and exited 0. It ships in a minor release because a script that
