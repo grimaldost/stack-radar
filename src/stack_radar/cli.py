@@ -21,6 +21,7 @@ no parser behind it.
 from __future__ import annotations
 
 import importlib
+import io
 import sys
 import textwrap
 
@@ -148,7 +149,17 @@ def usage() -> str:
     return "\n".join(lines)
 
 
+def _escape_unprintable_output() -> None:
+    """Print a character outside the console's code page as an escape instead of raising,
+    as standard error already does. An error mode other than `strict` was chosen by
+    somebody and stays."""
+    out = sys.stdout
+    if isinstance(out, io.TextIOWrapper) and out.errors == "strict":
+        out.reconfigure(errors="backslashreplace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _escape_unprintable_output()
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help", "help"):
         print(usage())
