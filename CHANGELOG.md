@@ -12,6 +12,23 @@ the field report or the gate's exit code sees.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
+Released as a minor and not a patch, because two things that a script or a reader relies on change:
+an abbreviated option is now a usage error, and `source.compaction` of the opencode economics report
+counts something else. Before 1.0 a minor is where such a change ships.
+
+What it asks of a catalogue and of the scripts around it:
+
+- Raise the range on the engine. A catalogue created by 0.6.x carries the ceiling `<0.7.0`, and this
+  engine refuses it, naming the range and exiting 2, until its `radar.toml` says
+  `requires_framework = ">=0.7.0,<0.8.0"`, which is what `radar init` writes in this version. A
+  catalogue that has to keep working with 0.6.1 as well can raise only the ceiling.
+- Write every option in full in scripts and CI jobs. A shortened one that worked before, such as
+  `--si` for `--since`, now exits 2.
+- Read `source.compaction` as a figure of the window. Do not compare it with one from 0.6.1 or
+  before.
+
 ### Changed
 
 - `source.compaction` in `radar economics --source opencode` now holds the compactions of the
