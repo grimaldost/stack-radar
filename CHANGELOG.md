@@ -21,9 +21,9 @@ the field report or the gate's exit code sees.
   with no readable time is in no window. `source.unattributed` does not change: it is still what a
   session's total holds beyond all of its rows. The notes and the Markdown say which of the two is
   of the window. **(consumer-affecting)**
-- A session is now read for a window that holds one of its compactions, also when nothing else it
-  did is that late. This rule also decides which sessions `radar field --source opencode` reads.
-  **(consumer-affecting)**
+- A session's end now counts the time inside a compaction's data when that is later than the time
+  of its row, which already counted. A session can therefore be read for one window more. This rule
+  also decides which sessions `radar field --source opencode` reads. **(consumer-affecting)**
 
 ## [0.6.1] - 2026-12-24
 
