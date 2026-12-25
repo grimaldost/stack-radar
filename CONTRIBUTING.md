@@ -243,6 +243,8 @@ improvement review, not as a decision on whether the engine is developed.
   catalogues and knows none of them by name. A name that belongs to somebody's stack belongs
   in their `radar.toml`, their entries or their profiles — never in this repository, in code
   or in prose.
+  The one exception is the work-unit vocabulary block in `AGENTS.md`, between its markers: it
+  names the command that generates it.
 - **Write a real machine path.** No `C:/Users/<an-account>` in an example, ever. Write the
   placeholder a profile fills, which is what the example actually means.
   `tests/test_docs.py` checks the documents for this, and the gate's publication check
