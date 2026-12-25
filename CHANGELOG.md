@@ -25,6 +25,14 @@ the field report or the gate's exit code sees.
   did is that late. This rule also decides which sessions `radar field --source opencode` reads.
   **(consumer-affecting)**
 
+### Fixed
+
+- A `radar` command no longer ends in a `UnicodeEncodeError` traceback when it prints a path or a
+  name with a character outside the console's code page. Standard output keeps its encoding and
+  prints that character as an escape, `\u03a9` for example. Output that could be encoded before
+  is unchanged, and so is an error handler chosen through `PYTHONIOENCODING`. Not
+  consumer-affecting.
+
 ## [0.6.1] - 2026-12-24
 
 Released as a patch and not a minor, because it corrects what one report says and adds nothing:

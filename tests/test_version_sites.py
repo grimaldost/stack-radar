@@ -29,9 +29,11 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
+import pytest
 from engine_run import run_engine
 from stack_radar.radar_lib import release_headings, version_site_errors
 
@@ -179,6 +181,35 @@ def check_version_sites(root: Path) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "PYTHONPATH": str(SRC)}
     env.pop("RADAR_DATA_ROOT", None)
     return run_engine("cli", ["check-version-sites", str(root)], cwd=Path.cwd(), env=env)
+
+
+@pytest.mark.parametrize(
+    ("io_encoding", "encoding", "errors"),
+    [
+        ("cp1252", "cp1252", "backslashreplace"),
+        ("utf-8", "utf-8", "strict"),
+        ("cp1252:replace", "cp1252", "replace"),
+    ],
+)
+def test_a_name_outside_the_console_code_page_is_printed(
+    tmp_path: Path, io_encoding: str, encoding: str, errors: str
+) -> None:
+    # A real process: the in-process runner's stream takes any character. PYTHONUTF8=0
+    # so that the encoding asked for is the one in use on every platform.
+    root = _repo(tmp_path / "r-\u03a9", pyproject="0.1.0", changelog="0.1.0", dunder=None)
+    env = {**os.environ, "PYTHONPATH": str(SRC), "PYTHONIOENCODING": io_encoding}
+    env["PYTHONUTF8"] = "0"
+    env.pop("RADAR_DATA_ROOT", None)
+    done = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        [sys.executable, "-m", "stack_radar.cli", "check-version-sites", str(root)],
+        cwd=tmp_path,
+        capture_output=True,
+        timeout=60,
+        env=env,
+    )
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    line = f"[OK] the version sites of {root.as_posix()} agree{os.linesep}"
+    assert done.stdout == line.encode(encoding, errors)
 
 
 def _lock(root: Path, version: str, *, source: str = '{ editable = "." }') -> None:
