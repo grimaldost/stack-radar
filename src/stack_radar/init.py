@@ -57,6 +57,7 @@ from .radar_lib import (
     ENGINE_REPOSITORY,
     RINGS,
     axes_errors,
+    compatible_range,
     begin_command,
     catalogue_axes,
     entry_file_errors,
@@ -255,26 +256,6 @@ def _project_name(directory_name: str) -> str:
     kept = [c if (c.isascii() and c.isalnum()) else "-" for c in directory_name.lower()]
     name = "-".join(part for part in "".join(kept).split("-") if part)
     return name or "radar-catalogue"
-
-
-def compatible_range(engine_version: str) -> str:
-    """The `requires_framework` a new catalogue is given: minor-compatible with this engine.
-
-    Minor rather than exact, because an exact pin would make every patch release of the
-    engine an edit to every catalogue; minor rather than major, because the field the engine
-    silently does not know about is the failure mode this range exists to catch, and a minor
-    is where a field arrives.
-
-    An engine version this cannot parse yields a floor alone rather than a guessed ceiling: a
-    range nobody can read is refused by the checker anyway, and refusing it here with a
-    plausible-looking upper bound would be the worse failure.
-    """
-    parts = engine_version.split(".")
-    try:
-        major, minor = int(parts[0]), int(parts[1])
-    except (IndexError, ValueError):
-        return f">={engine_version}"
-    return f">={engine_version},<{major}.{minor + 1}.0"
 
 
 def substitutions(

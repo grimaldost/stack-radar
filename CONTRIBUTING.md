@@ -204,9 +204,10 @@ suite) compares every one of them with the anchor, `pyproject.toml [project].ver
   tagged git source, `git+https://github.com/<owner>/stack-radar@vX.Y.Z`.
 
 It also checks that the release headings are in descending version order. For the engine
-alone, a release that moves the major or minor version has to mention `requires_framework`
-under its heading: catalogues hold a range on the engine's version, and the entry has to tell
-them what to change.
+alone, a release that moves the major or minor version has to give, under its heading, the
+range catalogues move to, in the form `radar init` writes: `>=X.Y.Z,<X.(Y+1).0`, with the
+numbers filled in. Catalogues hold that range in `requires_framework`, and the entry has to
+tell them what to change.
 
 A release is a metadata-only `release: X.Y.Z` commit — the changelog roll plus the version
 bump in every site above, never a feature, so `git bisect` keeps working. Bump
