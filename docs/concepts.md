@@ -414,7 +414,8 @@ one. An entry without it is not wrong, but the report cannot count those calls, 
 with `match = ["mcp__widget__*"]` and `match_skill = ["widget:*"]`, only the skill is counted.
 
 **What is counted.** A session is in the window when the interval from its start to the last
-thing it did, its own last message, call or turn, overlaps it, on UTC dates. Only main sessions are in the denominator. A
+thing it did, its own last message, call, turn or compaction, overlaps it, on UTC dates.
+Only main sessions are in the denominator. A
 subagent has a session of its own: it is read when its own interval overlaps, and its calls
 are credited to the main session it descends from. A fork is a session from the moment it
 was made, and the calls it copied from its source are dropped and counted. A call that ended
@@ -564,18 +565,21 @@ part of it.
 `source` has these keys. `kind`, `reader`, `read_at`, `store_versions`, `migrations` and
 `fork_copies_skipped` mean what they do in the field report, and three are its own:
 
-- `compaction` has the compactions of the sessions read, in `rows`, and the tokens they used,
-  by class. They are not turns.
+- `compaction` has the compactions of the window, in `rows`, and the tokens they used, by
+  class. They are not turns. A compaction is dated as a turn is, by the UTC date; one with no
+  readable time is in no window, and when it has tokens it is one of the unknown shapes.
 - `unattributed` is what the totals of the sessions read hold beyond their rows: the call that
   writes a session's title, and anything else opencode keeps no row of. It is given to no
-  model.
+  model. All the compactions of a session are among its rows, in the window or not.
 - `notes` has the `[NOTE]` and `[WARN]` lines on what the store leaves unknown and what the
   reader could not count. The Markdown has them too, and they go to stderr with `--json` or
   when the window has no turn.
 
-The tokens of `compaction` and `unattributed` are in no other figure. They and
-`fork_copies_skipped` are of whole sessions, inside the window or not, so a session gives them
-to the report of every day it reaches: do not add them up over several windows. The losses:
+The tokens of `compaction` and `unattributed` are in no other figure. Those of `compaction`
+are of the window, so reports of windows that do not overlap can be added up for them.
+`unattributed` and `fork_copies_skipped` are of whole sessions, inside the window or not, so a
+session gives them to the report of every day it reaches: do not add them up over several
+windows. The losses:
 
 - The meaning of the classes was measured with one provider, an OpenAI-compatible one. What the
   cache and reasoning tokens of another mean was not.
