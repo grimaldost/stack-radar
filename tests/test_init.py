@@ -468,7 +468,10 @@ class TestThirdPartyCodeIsPinnedToACommit:
         )
         assert ours, "the engine's own lane has no conventional-pre-commit pin"
         assert (rev, rest.strip()) == (ours.group(1), ours.group(2).strip()), (rev, rest)
-        assert "# frozen: v" in rest, rest
+        frozen = re.search(r"# frozen: v(\d+)\.(\d+)\.(\d+)", rest)
+        assert frozen, rest
+        # 4.5.0 is the first release that accepts every merge subject git writes.
+        assert tuple(map(int, frozen.groups())) >= (4, 5, 0), rest
 
     def test_the_actions_match_the_engine_s_own_pins(self, fresh: Path):
         # One set of pins, reviewed once: the engine's own CI is where an action update is
