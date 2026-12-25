@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .opencode_store import StoreCall, StoreSession, open_store
+from .opencode_store import Compaction, StoreCall, StoreSession, open_store
 from .sources import Census, SourceInfo, TurnGroup, Vocabulary
 
 if TYPE_CHECKING:
@@ -71,6 +71,7 @@ class OpencodeCensus:
     store_versions: list[str]
     sessions_in_progress: int
     fork_copies_skipped: int  # rows
+    compactions: list[Compaction]  # of those sessions, the ones dated in the window
     unlisted_calls: int  # `execute` calls in the window without the list of what they called
     own_namespace_calls: Mapping[str, int]  # what the others called there, by namespace
     held_names: frozenset[str]  # of the calls of the whole store that succeeded, copies too
@@ -121,11 +122,12 @@ class OpencodeSource:
         )
 
     def _end(self, s: StoreSession) -> dt.datetime:
-        """The last thing a session is known to have done. A call or a turn can come later
-        than the message that holds it began. What a fork copied is not the fork's doing."""
+        """The last thing a session is known to have done. A call, a turn or a compaction can
+        be dated later than its message's row. What a fork copied is not the fork's doing."""
         calls = [call.at for call in self._store.calls[s.id] if call.at]
         turns = [turn["ts"] for turn in self._store.turns[s.id]]
-        return max([s.last, *calls, *turns])
+        compacted = [c.at for c in self._store.compaction[s.id] if c.at]
+        return max([s.last, *calls, *turns, *compacted])
 
     def overlapping(self, since: dt.date, until: dt.date) -> list[StoreSession]:
         """The sessions, main and subagents', whose own interval meets the window, by start.
@@ -154,6 +156,12 @@ class OpencodeSource:
             store_versions=sorted({s.version for s in scanned}),
             sessions_in_progress=sum(s.in_progress for s in scanned),
             fork_copies_skipped=sum(store.fork_copies[s.id] for s in scanned),
+            compactions=[
+                c
+                for s in scanned
+                for c in store.compaction[s.id]
+                if c.at is not None and since <= c.at.date() <= until
+            ],
             unlisted_calls=sum(call.unlisted for call in in_window),
             own_namespace_calls=Counter(name for call in in_window for name in call.own_namespaces),
             held_names=self._held_names,
@@ -210,12 +218,11 @@ class OpencodeSource:
     def economics_block(self, census: OpencodeCensus) -> dict[str, Any]:
         """What a report on turns says of the store, which it does not name.
 
-        The tokens of the compactions, and those that a session's own total holds beyond its
-        rows, are of whole sessions: the store does not say when the second were used.
+        The compactions are those of the window. The tokens that a session's own total holds
+        beyond its rows are of whole sessions: the store does not say when they were used.
         """
         store, extra = self._store, self.info().extra or {}
         versions = {v if _VERSION.fullmatch(v) else NOT_SHOWN for v in census.store_versions}
-        compactions = [store.compaction[s.id] for s in census.scanned]
         return {
             "kind": "opencode",
             "reader": READER,
@@ -224,8 +231,8 @@ class OpencodeSource:
             "migrations": extra["migrations"],
             "fork_copies_skipped": census.fork_copies_skipped,
             "compaction": {
-                "rows": sum(c.rows for c in compactions),
-                **_sums(c.fields for c in compactions),
+                "rows": len(census.compactions),
+                **_sums(c.fields for c in census.compactions),
             },
             "unattributed": _sums(store.unattributed[s.id] for s in census.scanned),
         }

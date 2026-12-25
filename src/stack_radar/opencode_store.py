@@ -428,10 +428,10 @@ class Migrations(NamedTuple):
 
 
 class Compaction(NamedTuple):
-    """The compactions of one session, which are not turns."""
+    """One compaction, which is not a turn."""
 
-    rows: int
-    fields: dict[str, int]
+    at: dt.datetime | None  # None when nothing says when; it is then in no window
+    fields: dict[str, int]  # every class, 0 for one the row lacks
 
 
 @dataclass(frozen=True)
@@ -443,7 +443,7 @@ class StoreSnapshot:
     calls: dict[str, list[StoreCall]]
     replayed: dict[str, list[StoreCall]]  # the calls in a fork's copies of its source's rows
     turns: dict[str, list[dict[str, Any]]]  # as `economics.read_turns` gives them
-    compaction: dict[str, Compaction]
+    compaction: dict[str, list[Compaction]]  # own rows only
     # The session's own totals less its assistant and compaction rows: the call that wrote
     # its title, and anything else opencode keeps no row of.
     unattributed: dict[str, dict[str, int]]
@@ -597,7 +597,7 @@ class _SessionRead(NamedTuple):
     calls: list[StoreCall]
     replayed: list[StoreCall]
     turns: list[dict[str, Any]]
-    compaction: Compaction
+    compaction: list[Compaction]
     unattributed: dict[str, int]
     fork_copies: int
 
@@ -611,11 +611,12 @@ def _read_session(
     replayed: list[StoreCall] = []
     turns: list[dict[str, Any]] = []
     steps, compacted = _no_tokens(), _no_tokens()
-    compactions = 0
+    compactions: list[Compaction] = []
     for m in messages:
         if m.type == "compaction" and not m.copied:
-            compactions += 1
-            _add(compacted, _token_fields(_dict(m.data), tally))
+            compaction = _compaction(m, tally)
+            compactions.append(compaction)
+            _add(compacted, compaction.fields)
         if m.type != "assistant" or m.data is None:
             continue
         at = tally.moment(_dict(m.data.get("time")).get("created")) or m.at
@@ -632,10 +633,22 @@ def _read_session(
         calls=calls,
         replayed=replayed,
         turns=sorted(turns, key=lambda t: (t["ts"], t["order"])),
-        compaction=Compaction(compactions, compacted),
+        compaction=compactions,
         unattributed={key: total[key] - steps[key] - compacted[key] for key in total},
         fork_copies=sum(m.copied for m in messages),
     )
+
+
+def _compaction(message: _Message, tally: _Tally) -> Compaction:
+    """One compaction row, dated as a turn is. One with tokens and no time is counted as a
+    shape not known, as such a step is."""
+    data = _dict(message.data)
+    at = tally.moment(_dict(data.get("time")).get("created")) or message.at
+    found = _token_fields(data, tally)
+    tally.unknown_shapes += found is not None and at is None
+    fields = _no_tokens()
+    _add(fields, found)
+    return Compaction(at, fields)
 
 
 def _findings(path: Path, tally: _Tally, absent: int, orphans: int, overdrawn: int) -> list[str]:

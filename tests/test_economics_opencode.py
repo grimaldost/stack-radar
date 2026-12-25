@@ -61,12 +61,13 @@ def notes(done: Any) -> list[str]:
 
 FLOOR = "[NOTE] a step cut short"
 WHOLE = "[NOTE] of the whole sessions read"
+COMPACTED = "[NOTE] of the window"
 UNWRITTEN = "[NOTE] no cache write"
 
 
 def openings(lines: list[str]) -> list[str]:
     """Which of the notes that economics words itself these are, in order."""
-    return [o for line in lines for o in (FLOOR, WHOLE, UNWRITTEN) if line.startswith(o)]
+    return [o for line in lines for o in (FLOOR, WHOLE, COMPACTED, UNWRITTEN) if line.startswith(o)]
 
 
 def classes(block: dict[str, Any]) -> tuple[int, ...]:
@@ -303,18 +304,63 @@ def test_a_compaction_is_reported_and_is_no_turn(radar, store):
     assert classes(doc["source"]["unattributed"]) == (1, 2, 0, 0, 1)
 
 
-def test_the_tokens_of_no_turn_are_of_whole_sessions_and_that_is_said(radar, store):
-    """The store dates no title, so both figures take a session whole or not at all."""
-    store.session("ses_a", **totals(80, 0, 0, 0, 0))
+def test_a_compaction_is_of_its_own_day_and_tokens_of_no_row_are_not(radar, store):
+    """The store dates a compaction and no title."""
+    store.session("ses_a", **totals(110, 0, 0, 0, 0))
     store.assistant("ses_a", 5, tokens=usage(10, 0))
-    store.assistant("ses_a", 6, tokens=usage(20, 0), at=T0 + DAY)
-    store.message("ses_a", "compaction", 7, {"tokens": usage(40, 0)}, at=T0 + DAY)
-    for window, tokens in ((WINDOW, 10), (NEXT_DAY, 20)):
-        doc = economics(radar, window=window)
-        assert doc["totals"]["input_tokens"] == tokens
-        assert doc["source"]["compaction"]["input_tokens"] == 40
-        assert doc["source"]["unattributed"]["input_tokens"] == 10
-    assert "whole sessions" in markdown(radar)
+    store.message("ses_a", "compaction", 6, {"tokens": usage(30, 0)})
+    store.assistant("ses_a", 7, tokens=usage(20, 0), at=T0 + DAY)
+    store.message("ses_a", "compaction", 8, {"tokens": usage(40, 0)}, at=T0 + DAY)
+    both = ("--since", "2026-12-19", "--until", "2026-12-20")
+    for window, rows, tokens in ((WINDOW, 1, 30), (NEXT_DAY, 1, 40), (both, 2, 70)):
+        source = economics(radar, window=window)["source"]
+        assert (source["compaction"]["rows"], source["compaction"]["input_tokens"]) == (
+            rows,
+            tokens,
+        )
+        assert source["unattributed"]["input_tokens"] == 10
+    md = markdown(radar)
+    assert "Those in compactions are of the window" in md
+    assert "Those of no row are of the whole sessions read" in md
+
+
+@pytest.mark.parametrize(
+    ("row", "tokens"),
+    [({}, 0), ({"tokens": {"input": 7}}, 7)],
+    ids=["no tokens", "part of the counts"],
+)
+def test_a_compaction_that_lacks_counts_is_still_a_row(radar, store, row, tokens):
+    store.session("ses_a")
+    store.assistant("ses_a", 5, tokens=usage(10, 1))
+    store.message("ses_a", "compaction", 6, row)
+    found = economics(radar)["source"]["compaction"]
+    assert found == {"rows": 1, **dict.fromkeys(CLASSES, 0), "input_tokens": tokens}
+
+
+def test_a_compaction_is_dated_by_its_data_before_its_row(radar, store):
+    """Also for which sessions are read: nothing else of this one is of the second day."""
+    store.session("ses_a", **totals(50, 1, 0, 0, 0))
+    store.assistant("ses_a", 5, tokens=usage(10, 1))
+    row = {"time": {"created": T0 + DAY}, "tokens": usage(40, 0)}
+    store.message("ses_a", "compaction", 6, row)
+    first = economics(radar)["source"]
+    assert first["compaction"]["rows"] == 0
+    done = run(radar, "--json", window=NEXT_DAY)
+    assert done.returncode == 1 and "read 1 transcript(s)" in done.stdout
+    [said] = [line for line in notes(done) if line.startswith(COMPACTED)]
+    assert "1 compaction row(s) with 40 tokens" in said
+
+
+def test_a_compaction_with_tokens_and_no_time_is_in_no_window(radar, store):
+    """Two values are not known: the time of the row, and that the compaction has none."""
+    store.session("ses_a", **totals(50, 1, 0, 0, 0))
+    store.assistant("ses_a", 5, tokens=usage(10, 1))
+    store.message("ses_a", "compaction", 6, {"tokens": usage(40, 0)}, at="then")
+    doc = economics(radar)
+    assert doc["source"]["compaction"] == {"rows": 0, **dict.fromkeys(CLASSES, 0)}
+    assert classes(doc["source"]["unattributed"]) == (0, 0, 0, 0, 0)
+    assert doc["undated_records"] is None
+    assert any("2 value(s) of a shape" in line for line in doc["source"]["notes"])
 
 
 # ------------------------------------------------------------------------- the document
@@ -414,24 +460,29 @@ def test_the_totals_are_always_called_a_floor(radar, store):
 
 
 def test_figures_of_whole_sessions_are_not_for_adding_up(radar, store):
-    """One session over three days gives its one compaction to the report of each."""
+    """One session over three days gives its tokens of no row to the report of each, and its
+    one compaction to the report of its day."""
     store.session("ses_a", **totals(5130, 300, 0, 0, 0))
     store.message("ses_a", "compaction", 4, {"tokens": usage(5000, 300)})
     for day in range(3):
         store.assistant("ses_a", 5 + day, tokens=usage(10, 0), at=T0 + day * DAY)
-    for day in ("2026-12-19", "2026-12-20", "2026-12-21"):
+    for day, rows in (("2026-12-19", 1), ("2026-12-20", 0), ("2026-12-21", 0)):
         source = economics(radar, window=("--since", day, "--until", day))["source"]
-        assert source["compaction"]["input_tokens"] == 5000
+        assert source["compaction"]["rows"] == rows
         [said] = [line for line in source["notes"] if line.startswith(WHOLE)]
         assert "inside the window or not" in said and "added up over several windows" in said
-        assert "1 compaction row(s) with 5,300 tokens, 100 tokens of no row" in said
+        assert "100 tokens of no row" in said and "compaction" not in said
+        assert [line for line in source["notes"] if line.startswith(COMPACTED)] == [
+            "[NOTE] of the window, as the turns are, and in no other figure: 1 compaction "
+            "row(s) with 5,300 tokens"
+        ] * rows
 
 
-def test_a_compaction_alone_is_of_whole_sessions_too(radar, store):
+def test_a_compaction_alone_is_said_to_be_of_the_window(radar, store):
     store.session("ses_a", **totals(50, 0, 0, 0, 5))
     store.assistant("ses_a", 5, tokens=usage(write=5))
     store.message("ses_a", "compaction", 6, {"tokens": usage(50)})
-    assert openings(economics(radar)["source"]["notes"]) == [FLOOR, WHOLE]
+    assert openings(economics(radar)["source"]["notes"]) == [FLOOR, COMPACTED]
 
 
 def test_rows_a_fork_copied_are_of_whole_sessions_too(radar, store):
@@ -523,8 +574,9 @@ def test_a_window_without_a_turn_is_said_and_is_no_report(radar, store):
                 "2026-12-19 and 2026-12-19"
             ],
         )
-        assert openings(notes(done)) == [FLOOR, WHOLE]
-        assert "1 compaction row(s) with 43 tokens, 17 tokens of no row" in notes(done)[-1]
+        assert openings(notes(done)) == [FLOOR, WHOLE, COMPACTED]
+        assert "17 tokens of no row" in notes(done)[-2]
+        assert "1 compaction row(s) with 43 tokens" in notes(done)[-1]
 
 
 def test_an_empty_store_is_no_report(radar, store):

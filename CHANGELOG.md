@@ -12,6 +12,19 @@ the field report or the gate's exit code sees.
 
 ## [Unreleased]
 
+### Changed
+
+- `source.compaction` in `radar economics --source opencode` now holds the compactions of the
+  window, by the UTC date of each, where it held every compaction of every session read, whenever
+  it happened. The keys are the same and `schema_version` stays 1. Daily reports can now be added
+  up for this key, and the figure is not comparable with one from 0.6.1 or before. A compaction
+  with no readable time is in no window. `source.unattributed` does not change: it is still what a
+  session's total holds beyond all of its rows. The notes and the Markdown say which of the two is
+  of the window. **(consumer-affecting)**
+- A session's end now counts the time inside a compaction's data when that is later than the time
+  of its row, which already counted. A session can therefore be read for one window more. This rule
+  also decides which sessions `radar field --source opencode` reads. **(consumer-affecting)**
+
 ## [0.6.1] - 2026-12-24
 
 Released as a patch and not a minor, because it corrects what one report says and adds nothing:

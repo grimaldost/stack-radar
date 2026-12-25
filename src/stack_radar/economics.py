@@ -41,7 +41,8 @@ stem. The Markdown goes to stdout by default; `--json` prints one document inste
 A SECOND SOURCE. With `--source opencode` the turns are those of an opencode session store:
 an assistant row with tokens, a fork's copies left out. The document has a `source` object
 beside the same keys, and some tokens in it that belong to no turn: those of compactions,
-and those a session's total holds beyond its rows. The store has no time to live, and it has
+and those a session's total holds beyond its rows. The first are of the window, as the turns
+are; the second are of the whole sessions read. The store has no time to live, and it has
 a 0 where a provider reported nothing; what that leaves unknown is said, as is whatever the
 reader could not count, in the notes of `source`: the Markdown has them too, and they go to
 stderr with `--json` or when there is no report.
@@ -407,12 +408,16 @@ def opencode_notes(doc: dict[str, Any], in_progress: int, unwritten: Sequence[st
         )
     src = doc["source"]
     beside, rest, copies = src["compaction"], src["unattributed"], src["fork_copies_skipped"]
-    if beside["rows"] or any(rest.values()) or copies:
+    if any(rest.values()) or copies:
         said.append(
             "[NOTE] of the whole sessions read, inside the window or not, so not to be added up "
-            f"over several windows: {beside['rows']:,} compaction row(s) with "
-            f"{_all_tokens(beside):,} tokens, {_all_tokens(rest):,} tokens of no row, and "
+            f"over several windows: {_all_tokens(rest):,} tokens of no row, and "
             f"{copies:,} row(s) that forks had copied"
+        )
+    if beside["rows"]:
+        said.append(
+            "[NOTE] of the window, as the turns are, and in no other figure: "
+            f"{beside['rows']:,} compaction row(s) with {_all_tokens(beside):,} tokens"
         )
     if unwritten:
         said.append(
@@ -446,10 +451,10 @@ def _opencode_beside(src: dict[str, Any]) -> list[str]:
     return [
         "## Tokens of no turn",
         "",
-        "In no other figure of this report, and given to no model. They are of the whole sessions "
-        "read, inside the window or not. A token of no row is one that a session's own total "
-        "holds beyond its rows: the call that writes its title, and whatever else opencode keeps "
-        "no row of.",
+        "In no other figure of this report, and given to no model. Those in compactions are of "
+        "the window, as the turns are. Those of no row are of the whole sessions read, inside "
+        "the window or not: a token of no row is one that a session's own total holds beyond its "
+        "rows, for the call that writes its title and whatever else opencode keeps no row of.",
         "",
         "| class | in compactions | of no row |",
         "|---|---:|---:|",

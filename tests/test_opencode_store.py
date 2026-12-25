@@ -1528,8 +1528,9 @@ def test_the_title_calls_tokens_are_unattributed(store):
     data = {"time": {"created": T0}, "status": "failed", "tokens": usage(2, 2, 3)}
     store.message("ses_a", "compaction", 40, data)
     snapshot = open_store(store.path)
-    assert snapshot.compaction["ses_a"].rows == 1
-    assert snapshot.compaction["ses_a"].fields == NOTHING | {
+    [compaction] = snapshot.compaction["ses_a"]
+    assert compaction.at == moment(T0)
+    assert compaction.fields == NOTHING | {
         "input_tokens": 2,
         "output_tokens": 5,
         "thinking_tokens": 3,
