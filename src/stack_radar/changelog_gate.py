@@ -276,8 +276,9 @@ def evaluate(
                 first = " ".join(unanswered[0].split())
                 first = first if len(first) <= 60 else first[:60] + "..."
                 noun = "entry" if len(unanswered) == 1 else "entries"
+                says = "says" if len(unanswered) == 1 else "say"
                 missing = (
-                    f"{len(unanswered)} {noun} of its CHANGELOG addition say neither "
+                    f"{len(unanswered)} {noun} of its CHANGELOG addition {says} neither "
                     f'{MARKER} nor "not consumer-affecting", the first: "{first}"'
                 )
             else:

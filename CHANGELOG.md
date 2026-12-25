@@ -29,7 +29,8 @@ the field report or the gate's exit code sees.
   "not consumer-affecting" is answered too. It still only warns. Not consumer-affecting: the
   gate's exit code does not change.
 - `radar check-version-sites` and the gate now fail a major or minor release of the engine
-  whose changelog entry never mentions `requires_framework`, the range that catalogues hold.
+  whose changelog entry does not give the range catalogues have to move to, as `radar init`
+  writes it in `requires_framework`. Naming the field is not enough.
   A project of another name is not asked. Not consumer-affecting: the exit code of the gate
   does not change for a catalogue.
 - An abbreviated option is now a usage error (exit 2) in every command. The parser took `--data-r`
