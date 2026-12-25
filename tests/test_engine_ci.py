@@ -20,13 +20,18 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 CHECKOUT = (
     Path(os.environ["RADAR_ENGINE_SRC"]).parent if os.environ.get("RADAR_ENGINE_SRC") else REPO
 )
 WORKFLOW = CHECKOUT / ".github" / "workflows" / "ci.yml"
+VERSION_CHANGED = CHECKOUT / ".github" / "version_changed.py"
 
 _JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$", re.M)
 _USES = re.compile(r"uses:\s*[\w.-]+/[\w.-]+@(\S+)")
@@ -118,6 +123,113 @@ def test_windows_also_runs_the_suite_with_every_command_in_a_real_process():
     assert "runs-on: windows-latest" in job, job
     assert "RADAR_TEST_SUBPROCESS: '1'" in job, job
     assert "github.event_name == 'schedule'" in job, job
+
+
+def test_a_pull_request_job_says_whether_the_version_changed():
+    job = jobs().get("version-change")
+    assert job is not None, sorted(jobs())
+    assert "if: github.event_name == 'pull_request'" in job, job
+    assert "runs-on: ubuntu-latest" in job, job
+    # The merge base is in the history a shallow clone lacks.
+    assert "fetch-depth: 0" in job, job
+    assert "persist-credentials: false" in job, job
+    assert "changed: ${{ steps.version.outputs.changed }}" in job, job
+    assert "id: version" in job, job
+    # Redirected, not piped: the default shell has no pipefail.
+    assert 'run: python3 .github/version_changed.py "$BASE_SHA" >> "$GITHUB_OUTPUT"\n' in job, job
+    assert "BASE_SHA: ${{ github.event.pull_request.base.sha }}" in job, job
+
+
+def test_the_windows_run_also_judges_a_pull_request_that_changes_the_version():
+    job = jobs()["real-process-windows"]
+    assert "needs: version-change\n" in job, job
+    # `!cancelled()` keeps the scheduled and manual runs, where `version-change` is skipped.
+    assert (
+        "if: ${{ !cancelled() && (github.event_name == 'schedule'"
+        " || github.event_name == 'workflow_dispatch'"
+        " || needs.version-change.outputs.changed == 'true') }}\n"
+    ) in job, job
+
+
+def test_no_condition_starts_with_a_yaml_tag():
+    # A plain YAML value that starts with `!` is a tag, and the whole file is then invalid.
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert not re.findall(r"^\s*(?:- )?if:\s*!.*$", text, re.M)
+
+
+def git(repo: Path, *args: str) -> str:
+    """git in `repo`, reading no configuration of the machine's."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    return subprocess.run(  # noqa: S603 - fixed argv, no shell
+        ["git", *identity, *args],  # noqa: S607
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def commit(repo: Path, name: str, text: str) -> None:
+    (repo / name).write_text(text, encoding="utf-8")
+    git(repo, "add", name)
+    git(repo, "commit", "-q", "-m", name)
+
+
+def project(version: str) -> str:
+    return f'[project]\nname = "x"\nversion = "{version}"\n'
+
+
+@pytest.fixture
+def branched(tmp_path: Path) -> Path:
+    """A repository on a branch, whose base has released since the branch left it."""
+    git(tmp_path, "init", "-q", "-b", "main")
+    commit(tmp_path, "pyproject.toml", project("1.0.0"))
+    git(tmp_path, "checkout", "-q", "-b", "work")
+    git(tmp_path, "checkout", "-q", "main")
+    commit(tmp_path, "pyproject.toml", project("1.1.0"))
+    git(tmp_path, "checkout", "-q", "work")
+    return tmp_path
+
+
+def version_changed(repo: Path, base: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - fixed argv, no shell
+        [sys.executable, str(VERSION_CHANGED), base],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_a_branch_that_changes_the_version_is_said(branched: Path):
+    commit(branched, "pyproject.toml", project("1.0.1"))
+    done = version_changed(branched, "main")
+    assert (done.returncode, done.stdout) == (0, "changed=true\n"), done.stderr
+
+
+def test_a_branch_that_leaves_the_version_is_said(branched: Path):
+    # Compared with the merge base: the base's own release is not this branch's change.
+    commit(branched, "other.txt", "x\n")
+    done = version_changed(branched, "main")
+    assert (done.returncode, done.stdout) == (0, "changed=false\n"), done.stderr
+
+
+@pytest.mark.parametrize(
+    ("base", "tree"),
+    [
+        ("0" * 40, project("1.0.0")),
+        ("main", "[project\n"),
+        ("main", '[project]\nname = "x"\n'),
+    ],
+    ids=["unknown-base", "not-toml", "no-version"],
+)
+def test_a_version_that_cannot_be_read_fails(branched: Path, base: str, tree: str):
+    (branched / "pyproject.toml").write_text(tree, encoding="utf-8")
+    done = version_changed(branched, base)
+    assert done.returncode != 0 and not done.stdout, done
+    assert "version_changed:" in done.stderr, done.stderr
 
 
 def test_the_build_backend_is_pinned_and_dependabot_moves_it():

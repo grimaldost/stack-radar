@@ -8,7 +8,8 @@ permissions:
 on:
   push:
   pull_request:
-  # Weekly, for the real-process run on Windows below, which is too slow for every push.
+  # Weekly, for the real-process run on Windows below, which is too slow for every push and
+  # otherwise runs only on a pull request that changes the version.
   schedule:
     - cron: '17 4 * * 1'
   workflow_dispatch:
@@ -54,13 +55,33 @@ jobs:
       # suite plants disagreements in synthetic trees, and this is what reads the real one.
       - run: uv run radar check-version-sites
 
+  version-change:
+    # Whether a pull request changes `[project].version`, which is what a release does. The
+    # full history is fetched for the merge base. The answer is redirected rather than piped,
+    # so that a script that failed fails the job.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.version.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        run: python3 .github/version_changed.py "$BASE_SHA" >> "$GITHUB_OUTPUT"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
   real-process-windows:
     # The suite with every engine command started as a real process, on Windows. The
     # in-process default never crosses a process boundary, so it cannot see the console
     # encoding or argument quoting a Windows process start brings; the Linux leg above
     # covers the process boundary but not those. Starting a process costs much more here,
-    # so this runs weekly and on demand rather than on every push.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # so this runs weekly, on demand and on a pull request that changes the version, rather
+    # than on every push. `!cancelled()` lets it run when `version-change` was skipped.
+    needs: version-change
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.version-change.outputs.changed == 'true') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

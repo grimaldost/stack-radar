@@ -60,8 +60,9 @@ The suite runs most engine commands in the test process, which keeps it fast.
 `RADAR_TEST_SUBPROCESS=1` starts every command as a real process instead, which is how the
 suite shows the in-process runner hides nothing a process start would: the `checks` job
 runs it on Linux after the default run, and the `real-process-windows` job runs it on
-Windows weekly and on demand (`workflow_dispatch`), because starting a process costs much
-more there. Before a release, run it locally on Windows too:
+Windows weekly, on demand (`workflow_dispatch`) and on a pull request that changes
+`[project].version`, because starting a process costs much more there. A release pull
+request therefore gets the Windows run without anyone starting it. To run it locally:
 
 ```
 RADAR_TEST_SUBPROCESS=1 uv run python -m pytest -q
