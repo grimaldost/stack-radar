@@ -96,6 +96,26 @@ def framework_errors(version: str, requires: str) -> list[str]:
     return errs
 
 
+def compatible_range(engine_version: str) -> str:
+    """The `requires_framework` a new catalogue is given: minor-compatible with this engine.
+
+    Minor rather than exact, because an exact pin would make every patch release of the
+    engine an edit to every catalogue; minor rather than major, because the field the engine
+    silently does not know about is the failure mode this range exists to catch, and a minor
+    is where a field arrives.
+
+    An engine version this cannot parse yields a floor alone rather than a guessed ceiling: a
+    range nobody can read is refused by the checker anyway, and refusing it here with a
+    plausible-looking upper bound would be the worse failure.
+    """
+    parts = engine_version.split(".")
+    try:
+        major, minor = int(parts[0]), int(parts[1])
+    except (IndexError, ValueError):
+        return f">={engine_version}"
+    return f">={engine_version},<{major}.{minor + 1}.0"
+
+
 # The engine's repository. Its documents - `docs/concepts.md`, `docs/new-environment.md`,
 # SECURITY.md - are not part of the installed package, so a message that sends the reader
 # to one gives its address there (`engine_docs`), never a path they would look for locally.
@@ -1443,9 +1463,10 @@ def version_site_errors(root: Path | None = None) -> list[str]:
       previous tag installs the previous release, and nothing about it looks wrong.
 
     One rule is the engine's alone, applied when `[project].name` is its own: a release that
-    moves the major or minor version has to mention `requires_framework` under its heading,
-    because catalogues hold a range that it leaves behind. A catalogue's own releases have
-    no range to declare.
+    moves the major or minor version has to give the range of its own version, as `radar
+    init` writes it (`compatible_range`), under its heading, because catalogues hold a range
+    that it leaves behind. The field's name alone does not answer: an entry about the field
+    has it too. A catalogue's own releases have no range to declare.
 
     A SITE THAT DOES NOT EXIST IS SKIPPED, and that is what lets one implementation serve
     two kinds of repository. The same verb is run against a data root, which has a
@@ -1535,11 +1556,13 @@ def version_site_errors(root: Path | None = None) -> list[str]:
     if name == DISTRIBUTION and len(versions) > 1 and versions[0][:2] != versions[1][:2]:
         # `split` gives the preamble, then version, date and text for each heading.
         entry = RELEASE_HEADING.split(changelog.read_text(encoding="utf-8"))[3]
-        if "requires_framework" not in entry:
+        requires = compatible_range(newest)
+        if requires not in "".join(entry.split()):
             errs.append(
-                f"CHANGELOG.md's entry for {newest} never says requires_framework - "
-                "catalogues hold a range on the engine's version, so the entry of a major or "
-                "minor release has to tell them what to change"
+                f"CHANGELOG.md's entry for {newest} never gives catalogues their new range, "
+                f'requires_framework = "{requires}" - they hold a range on the engine\'s '
+                "version, so the entry of a major or minor release has to tell them what to "
+                "change"
             )
     return errs
 

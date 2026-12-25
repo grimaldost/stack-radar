@@ -35,6 +35,7 @@ from pathlib import Path
 
 import pytest
 from engine_run import run_engine
+from stack_radar.init import compatible_range
 from stack_radar.radar_lib import release_headings, version_site_errors
 
 REPO = Path(__file__).resolve().parent.parent
@@ -307,9 +308,9 @@ class TestInstallLinesAreVersionSites:
         assert done.returncode == 0, done.stdout + done.stderr
 
 
-class TestAMinorReleaseMentionsTheRange:
+class TestAMinorReleaseGivesTheRange:
     """A catalogue holds a `requires_framework` range that a minor release of the engine
-    leaves behind, so the engine's own entry for one has to mention it."""
+    leaves behind, so the engine's own entry for one has to give the new range."""
 
     def _released(
         self, root: Path, newest: str, *, entry: str = "text.", name: str = "stack-radar"
@@ -329,14 +330,30 @@ class TestAMinorReleaseMentionsTheRange:
     def test_an_entry_that_says_nothing_of_the_range_is_reported(self, tmp_path: Path, newest: str):
         done = self._released(tmp_path / "r", newest)
         assert done.returncode == 1, done.stdout + done.stderr
-        assert "requires_framework" in done.stdout, done.stdout
+        assert f'requires_framework = "{compatible_range(newest)}"' in done.stdout, done.stdout
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            "- An entry that never mentions `requires_framework` now fails the check.",
+            '- Catalogues created by 0.6.x hold `requires_framework = ">=0.6.1,<0.7.0"`.',
+        ],
+        ids=["the-rule-alone", "the-old-range"],
+    )
+    def test_naming_the_field_is_not_giving_the_range(self, tmp_path: Path, entry: str):
+        # An entry about the field, such as the one that brought this rule in, tells a
+        # catalogue nothing to change.
+        done = self._released(tmp_path / "r", "0.7.0", entry=entry)
+        assert done.returncode == 1, done.stdout + done.stderr
 
     def test_the_distribution_name_is_compared_normalized(self, tmp_path: Path):
         done = self._released(tmp_path / "r", "0.7.0", name="Stack_Radar")
         assert done.returncode == 1, done.stdout + done.stderr
 
-    def test_an_entry_that_mentions_the_range_passes(self, tmp_path: Path):
-        done = self._released(tmp_path / "r", "0.7.0", entry="raise `requires_framework`.")
+    @pytest.mark.parametrize("written", [">=0.7.0,<0.8.0", ">=0.7.0,\n<0.8.0"])
+    def test_an_entry_that_gives_the_range_passes(self, tmp_path: Path, written: str):
+        entry = f'set `requires_framework = "{written}"`.'
+        done = self._released(tmp_path / "r", "0.7.0", entry=entry)
         assert done.returncode == 0, done.stdout + done.stderr
 
     def test_a_patch_release_needs_no_mention(self, tmp_path: Path):
