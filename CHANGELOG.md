@@ -24,6 +24,14 @@ the field report or the gate's exit code sees.
 - A session is now read for a window that holds one of its compactions, also when nothing else it
   did is that late. This rule also decides which sessions `radar field --source opencode` reads.
   **(consumer-affecting)**
+- The `radar changelog-gate` advisory on contract surfaces now reads each added entry by
+  itself: one `(consumer-affecting)` no longer answers for the others, and an entry that says
+  "not consumer-affecting" is answered too. It still only warns. Not consumer-affecting: the
+  gate's exit code does not change.
+- `radar check-version-sites` and the gate now fail a major or minor release of the engine
+  whose changelog entry never mentions `requires_framework`, the range that catalogues hold.
+  A project of another name is not asked. Not consumer-affecting: the exit code of the gate
+  does not change for a catalogue.
 
 ### Fixed
 

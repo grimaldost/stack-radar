@@ -53,6 +53,7 @@ from .radar_lib import (
     ARTIFACTS,
     DEFAULT_AXES,
     DEFAULT_ENVIRONMENT,
+    DISTRIBUTION,
     ENGINE_REPOSITORY,
     RINGS,
     axes_errors,
@@ -86,7 +87,6 @@ INITIAL_VERSION = "0.1.0"
 # constant, so a fork changes one line; the CI template says how an operator points an
 # existing catalogue elsewhere.
 ENGINE_SOURCE = f"git+{ENGINE_REPOSITORY}"
-DISTRIBUTION = "stack-radar"
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 
 

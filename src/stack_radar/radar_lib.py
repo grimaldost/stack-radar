@@ -100,6 +100,8 @@ def framework_errors(version: str, requires: str) -> list[str]:
 # SECURITY.md - are not part of the installed package, so a message that sends the reader
 # to one gives its address there (`engine_docs`), never a path they would look for locally.
 ENGINE_REPOSITORY = "https://github.com/grimaldost/stack-radar"
+# The name the engine is distributed under.
+DISTRIBUTION = "stack-radar"
 
 
 def engine_docs(page: str) -> str:
@@ -1440,6 +1442,11 @@ def version_site_errors(root: Path | None = None) -> list[str]:
       tagged git source, because that line is what a reader copies: one left at the
       previous tag installs the previous release, and nothing about it looks wrong.
 
+    One rule is the engine's alone, applied when `[project].name` is its own: a release that
+    moves the major or minor version has to mention `requires_framework` under its heading,
+    because catalogues hold a range that it leaves behind. A catalogue's own releases have
+    no range to declare.
+
     A SITE THAT DOES NOT EXIST IS SKIPPED, and that is what lets one implementation serve
     two kinds of repository. The same verb is run against a data root, which has a
     `pyproject.toml` and a `CHANGELOG.md` and usually no package and no install lines;
@@ -1525,6 +1532,15 @@ def version_site_errors(root: Path | None = None) -> list[str]:
             f"the release headings are not in descending version order: {versions} - a "
             "heading that does not move the version forward lets one version name two trees"
         )
+    if name == DISTRIBUTION and len(versions) > 1 and versions[0][:2] != versions[1][:2]:
+        # `split` gives the preamble, then version, date and text for each heading.
+        entry = RELEASE_HEADING.split(changelog.read_text(encoding="utf-8"))[3]
+        if "requires_framework" not in entry:
+            errs.append(
+                f"CHANGELOG.md's entry for {newest} never says requires_framework - "
+                "catalogues hold a range on the engine's version, so the entry of a major or "
+                "minor release has to tell them what to change"
+            )
     return errs
 
 

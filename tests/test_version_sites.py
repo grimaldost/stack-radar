@@ -307,6 +307,55 @@ class TestInstallLinesAreVersionSites:
         assert done.returncode == 0, done.stdout + done.stderr
 
 
+class TestAMinorReleaseMentionsTheRange:
+    """A catalogue holds a `requires_framework` range that a minor release of the engine
+    leaves behind, so the engine's own entry for one has to mention it."""
+
+    def _released(
+        self, root: Path, newest: str, *, entry: str = "text.", name: str = "stack-radar"
+    ) -> subprocess.CompletedProcess[str]:
+        _repo(root, pyproject=newest, changelog=newest, dunder=None)
+        (root / "pyproject.toml").write_text(
+            f'[project]\nname = "{name}"\nversion = "{newest}"\n', encoding="utf-8"
+        )
+        (root / "CHANGELOG.md").write_text(
+            f"# Changelog\n\n## [{newest}] - 2026-09-20\n\n{entry}\n\n"
+            "## [0.6.1] - 2026-09-13\n\nraise `requires_framework`.\n",
+            encoding="utf-8",
+        )
+        return check_version_sites(root)
+
+    @pytest.mark.parametrize("newest", ["0.7.0", "1.0.0"])
+    def test_an_entry_that_says_nothing_of_the_range_is_reported(self, tmp_path: Path, newest: str):
+        done = self._released(tmp_path / "r", newest)
+        assert done.returncode == 1, done.stdout + done.stderr
+        assert "requires_framework" in done.stdout, done.stdout
+
+    def test_the_distribution_name_is_compared_normalized(self, tmp_path: Path):
+        done = self._released(tmp_path / "r", "0.7.0", name="Stack_Radar")
+        assert done.returncode == 1, done.stdout + done.stderr
+
+    def test_an_entry_that_mentions_the_range_passes(self, tmp_path: Path):
+        done = self._released(tmp_path / "r", "0.7.0", entry="raise `requires_framework`.")
+        assert done.returncode == 0, done.stdout + done.stderr
+
+    def test_a_patch_release_needs_no_mention(self, tmp_path: Path):
+        done = self._released(tmp_path / "r", "0.6.2")
+        assert done.returncode == 0, done.stdout + done.stderr
+
+    def test_another_project_needs_no_mention(self, tmp_path: Path):
+        done = self._released(tmp_path / "r", "0.7.0", name="mini-engine")
+        assert done.returncode == 0, done.stdout + done.stderr
+
+    def test_a_first_release_has_nothing_to_compare(self, tmp_path: Path):
+        root = _repo(tmp_path / "r", pyproject="0.7.0", changelog="0.7.0", dunder=None)
+        (root / "pyproject.toml").write_text(
+            '[project]\nname = "stack-radar"\nversion = "0.7.0"\n', encoding="utf-8"
+        )
+        done = check_version_sites(root)
+        assert done.returncode == 0, done.stdout + done.stderr
+
+
 class TestAnUndecodableFileIsNoCrash:
     """A document or lock that is not UTF-8 is read without a traceback.
 
