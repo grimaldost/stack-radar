@@ -934,7 +934,8 @@ def killed(store: OpencodeStore, id: str, at: int = T0, **values: Any) -> None:
 @pytest.mark.parametrize("seen", [0, 1])
 def test_a_list_that_was_never_written_settles_nothing(radar, store, seen):
     exposed = 'exposed = ["mcp__w__search"]\nalso_runs_in = ["a git hook"]'
-    radar.tool("widget", pilot(f'match = ["w_*"]\n{exposed}\nopportunity_match = ["grep"]'))
+    occasions = 'opportunity_match = ["grep", "web_*"]'
+    radar.tool("widget", pilot(f'match = ["w_*"]\n{exposed}\n{occasions}'))
     killed(store, "ses_a")
     session(store, "ses_b", *[tool("grep")] * seen)
     doc = report(radar)

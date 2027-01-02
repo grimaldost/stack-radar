@@ -268,7 +268,9 @@ def hidden_from(m: Matchers, census: OpencodeCensus | None) -> Hidden:
         for name, count in census.own_namespace_calls.items()
         if any(could_meet(g, f"{name}_") for g in m.tool)
     }
-    return Hidden(census.unlisted_calls, met, claude_names)
+    # A list holds <server>_<tool> names only, so no lost one could have met a plain name.
+    listable = any(set(g) & set(GLOB_META + "_") for g in m.tool)
+    return Hidden(census.unlisted_calls if listable else 0, met, claude_names)
 
 
 def claude_names_finding(

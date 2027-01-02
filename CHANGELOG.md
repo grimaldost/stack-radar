@@ -12,6 +12,13 @@ the field report or the gate's exit code sees.
 
 ## [Unreleased]
 
+### Fixed
+
+- `radar field --source opencode` no longer treats a count as unknown because of an `execute`
+  call that lost its list of calls, when every `match` glob is a plain name such as `grep`, with
+  no wildcard and no `_`: such a list holds only `<server>_<tool>` names. The same holds for the
+  `opportunity_match` globs. **(consumer-affecting)**
+
 ## [0.7.0] - 2026-12-25
 
 Released as a minor and not a patch, because two things that a script or a reader relies on change:
