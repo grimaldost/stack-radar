@@ -480,7 +480,9 @@ these differences:
   in no count, also when the entry's skill or command matchers met some calls.
 - An `execute` call of the window is without the list of what its code called. opencode writes
   the list when the call ends, so one that is still running has none yet, and one whose process
-  was killed never will. A `[WARN]` counts these calls.
+  was killed never will. A `[WARN]` counts these calls. The list holds only `<server>_<tool>`
+  names, so its loss changes nothing when every `match` glob is a plain name, with no wildcard
+  and no `_`, such as `grep`.
 - The code called tools of opencode's own namespaces, `browser` or `opencode`, and a `match`
   glob of the entry can meet a name that begins with one. An MCP server of the same name is not
   told from them, so a `[WARN]` counts these calls, which are not in the report's other counts.
