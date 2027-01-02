@@ -12,6 +12,11 @@ the field report or the gate's exit code sees.
 
 ## [Unreleased]
 
+### Changed
+
+- The `setup-uv` pin moves to v10.4.2 in CI and in the workflow `radar init` writes. The
+  development lock takes ruff 0.17.8 and ty 1.5.0.
+
 ### Fixed
 
 - `radar field --source opencode` no longer treats a count as unknown because of an `execute`
